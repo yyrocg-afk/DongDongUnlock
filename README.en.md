@@ -14,6 +14,14 @@ If all you want is a plain triple-press unlock, just use the original [TriplePre
 
 This is not a password lock. It doesn't encrypt data and can't replace a PIN or pattern lock. The app has no network access, doesn't read other apps' screen content, and keeps all settings on the device.
 
+## Screenshots
+
+| Lock screen | Lock settings |
+| --- | --- |
+| <img src="docs/screenshots/lock.png" width="100%"> | <img src="docs/screenshots/appearance-en.png" width="100%"> |
+| **Media library** | **Corner widgets** |
+| <img src="docs/screenshots/media-en.png" width="100%"> | <img src="docs/screenshots/corners.png" width="100%"> |
+
 ## How it works
 
 - When the screen wakes, a lock layer covers it and shows the time, battery, hint text and three unlock dots. With the media carousel enabled, it plays a random game cover or video; the four corners can show the game title, logo, 3D box art, or cartridge art.

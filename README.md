@@ -14,6 +14,16 @@
 
 它不是密码锁，不加密数据，也不能替代系统的 PIN 或图案锁。应用不联网、不读其他应用的界面内容，设置都只存在本机。
 
+## 截图
+
+| 锁屏 | 锁屏外观 |
+| --- | --- |
+| <img src="docs/screenshots/lock.png" width="100%"> | <img src="docs/screenshots/lock-appearance.png" width="100%"> |
+| **媒体库** | **四角道具** |
+| <img src="docs/screenshots/media.png" width="100%"> | <img src="docs/screenshots/corners.png" width="100%"> |
+| **轮播平台** | **行为** |
+| <img src="docs/screenshots/platforms.png" width="100%"> | <img src="docs/screenshots/behavior.png" width="100%"> |
+
 ## 怎么用
 
 - 屏幕亮起时盖上一层锁屏，显示时间、电量、提示文字和三个解锁圆点。开了媒体轮播就随机放游戏封面或视频，四角可以放游戏名、Logo、3D 盒封面、卡带。
