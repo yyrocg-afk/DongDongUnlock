@@ -25,7 +25,7 @@
 
 ## 装它
 
-1. 去 [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) 下载最新的 `DongDongUnlock-<版本>.apk`（当前是 **1.9.9**）。
+1. 去 [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) 下载最新的 `DongDongUnlock-<版本>.apk`。
 2. 在设备上允许浏览器或文件管理器「安装未知应用」，点开装上就行。
 3. 习惯用命令行的：
 
