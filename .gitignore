@@ -1,0 +1,23 @@
+.gradle/
+.idea/
+.kotlin/
+local.properties
+**/build/
+*.iml
+.DS_Store
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# generated locally, never committed
+dist/
+videos/
+ES-DE/
+
+# local build scratch (scripts live here too; never committed)
+build-tmp/
+gemini/
+
+# test run output: scripts are committed, artifacts are not
+tests/reports/

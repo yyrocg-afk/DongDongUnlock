@@ -1,0 +1,40 @@
+DongDongUnlock（咚咚解锁）— NOTICE
+===================================
+
+本项目是基于开源项目 TriplePressUnlock 的衍生作品（derivative work）。
+
+原始项目 / Upstream
+  名称:  TriplePressUnlock
+  作者:  jarman（GitHub: ikanam，小红书: TINKANAM）
+  仓库:  https://github.com/ikanam/TriplePressUnlock
+  起于:  2026-08-13（上游最后一次提交 2026-08-14）
+  包名:  com.dongdong.unlock（2026-11-21 由上游 com.jarman.triplepressunlock 改为本衍生作品的独立包名；代码仍衍生自上游）
+
+授权情况 / Licensing
+  上游仓库公开时没有 LICENSE / COPYING / NOTICE 文件，README 中也没有声明
+  具体许可条款（按 GitHub API，license 字段为 null）。上游作者在公开发布帖
+  的评论区明确表示「去Github搜吧，我已经开源了」（小红书「给KPA加上NS解锁
+  方式」，2026-08-13，截图存档于 docs/evidence/author-statement-open-source.png）。
+
+  因此本衍生作品按「尊重原作者、署名来源」的方式处理：
+  - 保留原始作者署名与仓库地址，不声称原始代码为自己所写；
+  - 本项目自己的改动（见 git log）由本项目作者维护；
+  - 若上游后续补充 LICENSE，本项目将按该许可条款重新分发；
+  - 若原作者对二次开发有异议，请联系本项目作者，我们会立即调整或下架。
+
+衍生部分 / Local changes
+  见 README 与 git 提交历史。主要方向：开屏媒体展示（ES-DE / 天马G 的封面、
+  logo、3D 盒、实体卡、视频轮播）、配色与外观、设置备份恢复、锁屏过渡动画等。
+
+第三方资源 / Third-party assets
+  开发与测试期间使用的游戏媒体素材（封面、logo、视频）来自用户本机的
+  ES-DE downloaded_media 与 天马G 整合包，仅用于本地测试，不随本项目分发。
+  这些素材的版权属于各自的权利人。
+
+运行时依赖 / Runtime dependencies
+  除 AndroidX Media3（androidx.media3:media3-exoplayer，Apache License 2.0）外，
+  无其他第三方运行时依赖；上游版本只使用 Android API。
+
+证据存档 / Evidence
+  docs/evidence/author-statement-open-source.png  原作者在小红书评论区表示「我已经开源了」（2026-08-13）
+  docs/evidence/issue-1.png                       本项目在上游仓库的致意 issue（#1）截图（2026-11-15）
