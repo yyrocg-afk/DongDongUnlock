@@ -1,5 +1,11 @@
 # 咚咚解锁（DongDongUnlock）
 
+简体中文 | [English](README.en.md)
+
+![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)
+[![Release](https://img.shields.io/github/v/release/yyrocg-afk/DongDongUnlock)](https://github.com/yyrocg-afk/DongDongUnlock/releases)
+[![Based on TriplePressUnlock](https://img.shields.io/badge/based%20on-TriplePressUnlock-blue)](https://github.com/ikanam/TriplePressUnlock)
+
 给安卓开源掌机用的小工具。
 
 一开始只是从 [TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 改出来的三击解锁，后来加的东西越来越多：锁屏轮播封面和视频、改外观配色、四角摆点东西。现在主要用途其实已经不是锁屏了，而是闲下来的时候摸摸自己的掌机，看看以前攒的游戏封面和视频，然后放回抽屉继续吃灰。老玩家基本都没什么时间正经打游戏，折腾这些媒体资源本身就算一点乐趣。
