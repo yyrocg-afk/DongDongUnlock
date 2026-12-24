@@ -7,6 +7,8 @@
 > 它**不是密码锁**，不加密数据，也不能代替系统的 PIN / 图案锁，只用来防止误触。
 > 它不联网、不读取其他应用的界面内容，所有设置只保存在本机。
 
+> **来源与致谢**：本项目是基于 [jarman（ikanam）的 TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 的衍生作品，三击解锁的核心实现来自原作者。1.9.8 之前各版本的实现、构建、真机验证与文档基本由 DeepSeek Harness（DSH）完成，代码编写使用大肥鱼（DeepSeek）AI 大模型。详见 [CREDITS](CREDITS) 与 [NOTICE](NOTICE)。
+
 ## 工作方式
 
 - **亮屏即锁屏**：屏幕亮起时，应用会把锁屏图层盖在最上层，显示时间、电量、提示文字和三个解锁圆点；如果开启了媒体屏保，还会显示游戏封面或视频。
@@ -128,6 +130,6 @@ RELEASE_KEY_PASSWORD
 
 ## 许可与第三方
 
-- 本项目基于 [jarman（ikanam）的 TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 的衍生作品；三击解锁的核心实现来自原作者。上游公开时未附带 LICENSE 文件，本项目按尊重原作者、保留署名与来源的方式分发，详见 [NOTICE](NOTICE)。
+- 本项目基于 [jarman（ikanam）的 TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 的衍生作品；三击解锁的核心实现来自原作者。上游公开时未附带 LICENSE 文件，本项目按尊重原作者、保留署名与来源的方式分发，详见 [CREDITS](CREDITS) 与 [NOTICE](NOTICE)。
 - 运行时依赖 AndroidX Media3（`androidx.media3:media3-exoplayer`，Apache License 2.0）与 Jetpack Compose / AndroidX 组件；其余为 Android 系统 API。
 - 游戏封面、视频等媒体素材版权属各自权利人，不随本项目分发；使用时请自备合法的 ES-DE / 天马G 媒体库。
