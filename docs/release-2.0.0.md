@@ -104,4 +104,4 @@
 - 资产：`DongDongUnlock-2.0.0.apk`（10,527,358 B，GitHub 摘要 `sha256:98de5852887f180867801a5faaa3c68b39638f46a15dbb80c506d74904c2d2a9`）、`DongDongUnlock-2.0.0.apk.sha256`（91 B）；两者 `state=uploaded`。
 - 旧 Release `v1.9.9`（tag `4460672…`）与 1.9.9 公开快照提交未改动。
 - Release 正文经用户手改精简（去掉隐藏交互细节与「测试与验收」小节）；本地 `公开发布\发布说明-2.0.0.md` 已与之同步。公开库其后仅有文档修正提交（`CREDITS` 与本文去掉隐藏交互细节，不含代码与 APK 改动）；为覆盖早期过程记录里的相关字样，公开库 `main` 用 `--force-with-lease` 把这两个文档提交合并改写为单个中性的文档提交，`94f7dbc` 及更早历史与 tag `v2.0.0` 未动；公开库 `main` 头以远端为准。
-- 2026-12-27 文档口径同步：公开 `README.md` / `README.en.md` / `CREDITS` / 本文与 Release `v2.0.0` 正文的启动游戏表述由「默认关闭」统一改为「默认开启，可在「高级 → 实验性」关闭」；`README.md` / `README.en.md` / `CREDITS` 补 `Moo_ningning` 致谢；公开源码 zip 随之重建（文件集不变，代码与 APK 未变）。
+- 2026-12-27 文档口径同步：公开 `README.md` / `README.en.md` / `CREDITS` / 本文与 Release `v2.0.0` 正文的启动游戏表述统一为「默认开启，可在「高级 → 实验性」关闭」；`README.md` / `README.en.md` / `CREDITS` 补 `Moo_ningning` 致谢；公开源码 zip 随之重建（文件集不变，代码与 APK 未变）。
