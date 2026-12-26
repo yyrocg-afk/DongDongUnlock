@@ -81,7 +81,7 @@ Reads the ES-DE or TianmaG media library on the device and randomly plays covers
 
 ## Game launch (experimental)
 
-A new **experimental / test** feature in 2.0.0, off by default. Turn it on under "Advanced → Experimental → Triple START launches game".
+A new **experimental / test** feature in 2.0.0, on by default. Turn it off under "Advanced → Experimental → Triple START launches game".
 
 - It only tries to launch a game when the lock screen carousel is **showing a launchable game frame** and the button used for this triple press is **START** (currently aimed at GBA frames indexed through ES-DE, launched via RetroArch).
 - Other buttons still unlock to the desktop as usual; pressing START on a non-launchable frame just unlocks normally.
@@ -145,6 +145,10 @@ RELEASE_KEY_PASSWORD
 ```
 
 Then run `./gradlew assembleRelease`.
+
+## Thanks
+
+Thanks to Moo_ningning for their support.
 
 ## License and third-party
 
