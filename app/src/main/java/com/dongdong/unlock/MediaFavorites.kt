@@ -47,5 +47,13 @@ internal object MediaFavorites {
         context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
+    /** 2.0.0 (ID-139): backup restore replaces the whole set; an empty set clears the favourites. */
+    fun replaceAll(context: Context, ids: Set<String>) {
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_IDS, ids.toSet())
+            .apply()
+    }
+
     private const val KEY_IDS = "ids"
 }

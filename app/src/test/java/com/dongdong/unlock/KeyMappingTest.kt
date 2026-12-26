@@ -35,4 +35,16 @@ class KeyMappingTest {
         assertEquals(KeyEvent.KEYCODE_BUTTON_1, map[KeyMapping.ROLE_CONFIRM])
         assertEquals(KeyEvent.KEYCODE_BUTTON_B, map[KeyMapping.ROLE_CANCEL])
     }
+
+    @Test
+    fun rawKeysFillDefaultsWithoutApplyingSwap() {
+        val raw = KeyMapping.rawKeys(mapOf(KeyMapping.ROLE_CONFIRM to KeyEvent.KEYCODE_BUTTON_1))
+        assertEquals(KeyMapping.roles.size, raw.size)
+        assertEquals(KeyEvent.KEYCODE_BUTTON_1, raw[KeyMapping.ROLE_CONFIRM])
+        assertEquals(KeyEvent.KEYCODE_BUTTON_B, raw[KeyMapping.ROLE_CANCEL])
+        assertEquals(raw, KeyMapping.rawKeys(raw))
+        val resolved = KeyMapping.resolve(raw, swap = true)
+        assertEquals(KeyEvent.KEYCODE_BUTTON_B, resolved[KeyMapping.ROLE_CONFIRM])
+        assertEquals(KeyEvent.KEYCODE_BUTTON_1, resolved[KeyMapping.ROLE_CANCEL])
+    }
 }

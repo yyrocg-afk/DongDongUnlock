@@ -1,6 +1,7 @@
 package com.dongdong.unlock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -107,4 +108,72 @@ class SettingsRegistryTest {
         kept.forEach { assertEquals(it, ColorPalette.migrateBackground(it)) }
         assertEquals(0xFF000000.toInt(), ColorPalette.migrateBackground(0xFF000000.toInt()))
     }
+
+    /** ID-135：三击 START 启动游戏移到高级→实验性；彩蛋开关只在调试包可见。 */
+    @Test
+    fun gameLaunchMovesToExperimentalAndCelebrationNeedsDebugBuild() {
+        val mediaKeys = SettingsRegistry.media
+            .flatMap { section -> section.groups }
+            .flatMap { group -> group.items }
+            .map { it.key }
+        assertFalse(mediaKeys.contains("game_launch_enabled"))
+
+        val experimental = SettingsRegistry.advanced
+            .first { it.id == "advancedExperimental" }
+            .groups
+            .flatMap { group -> group.items }
+        val gameLaunch = experimental.first { it.key == "game_launch_enabled" }
+        assertEquals("media", gameLaunch.resetGroup)
+        val celebration = experimental.first { it.key == CelebrationSettings.KEY_ENABLED }
+
+        val debugState = testState(debuggable = true)
+        val releaseState = testState(debuggable = false)
+        assertTrue(gameLaunch.visibleWhen(debugState))
+        assertTrue(gameLaunch.visibleWhen(releaseState))
+        assertTrue(celebration.visibleWhen(debugState))
+        assertFalse(celebration.visibleWhen(releaseState))
+    }
+
+    private fun testState(debuggable: Boolean): SettingsState = SettingsState(
+        appearance = LockAppearance(
+            backgroundImageUri = null,
+            backgroundColor = LockAppearanceSettings.DEFAULT_BACKGROUND_COLOR,
+            iconColor = LockAppearanceSettings.DEFAULT_ICON_COLOR,
+            textColor = LockAppearanceSettings.DEFAULT_TEXT_COLOR,
+            iconScale = LockAppearanceSettings.DEFAULT_SCALE,
+            iconOpacity = LockAppearanceSettings.DEFAULT_OPACITY,
+            textScale = LockAppearanceSettings.DEFAULT_SCALE,
+            textOpacity = LockAppearanceSettings.DEFAULT_OPACITY,
+            time24Hour = true,
+            showHomeIcon = LockAppearanceSettings.DEFAULT_SHOW_HOME_ICON,
+            showBatteryPercent = LockAppearanceSettings.DEFAULT_SHOW_BATTERY_PERCENT,
+            dotStyle = LockAppearanceSettings.DEFAULT_DOT_STYLE,
+        ),
+        behavior = LockBehavior(
+            animationEnabled = LockBehaviorSettings.DEFAULT_ANIMATION_ENABLED,
+            screenOffSeconds = LockBehaviorSettings.DEFAULT_SCREEN_OFF_SECONDS,
+            revealPace = LockBehaviorSettings.DEFAULT_REVEAL_PACE,
+            hapticTiersEnabled = LockBehaviorSettings.DEFAULT_HAPTIC_TIERS_ENABLED,
+            hapticTierMs = LockBehaviorSettings.DEFAULT_HAPTIC_TIER_MS,
+        ),
+        media = MediaScreensaverSettings(
+            enabled = true,
+            coverSeconds = MediaScreensaverSettingsStore.DEFAULT_COVER_SECONDS,
+            startDelaySeconds = MediaScreensaverSettingsStore.DEFAULT_START_DELAY_SECONDS,
+            keepScreenOn = false,
+            blurBackground = MediaScreensaverSettingsStore.DEFAULT_BLUR_BACKGROUND,
+            scanlines = false,
+            volumePercent = 0,
+            playbackMode = MediaScreensaverSettingsStore.DEFAULT_PLAYBACK_MODE,
+            fitVideo = false,
+            coverFadeMs = 900,
+            autoOffSeconds = 60,
+            cornerTopLeft = MediaCornerItem.INFO,
+            cornerTopRight = MediaCornerItem.LOGO,
+            cornerBottomLeft = MediaCornerItem.NONE,
+            cornerBottomRight = MediaCornerItem.NONE,
+            platformFilter = emptySet(),
+        ),
+        debuggable = debuggable,
+    )
 }

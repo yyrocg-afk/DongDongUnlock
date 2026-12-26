@@ -45,7 +45,7 @@
     <string name="backup_restore_done_with_image">已恢复设置和背景图片</string>
     <string name="backup_restore_error">无法读取这个备份文件</string>
     <string name="backup_restore_confirm_title">从备份恢复？</string>
-    <string name="backup_restore_confirm_message">当前的配色、解锁行为和媒体轮播设置会被备份里的内容覆盖。</string>
+    <string name="backup_restore_confirm_message">当前的配色、解锁行为、媒体轮播、语言与主题、按键映射与新手引导状态、诊断日志开关和媒体收藏都会被备份里的内容覆盖。按键映射来自导出备份的设备，换设备恢复后按键不对可重新运行新手引导。</string>
     <string name="backup_restore_action">恢复</string>
     <string name="icon_style_title">中央图标</string>
     <string name="text_style_title">中央与状态栏文字</string>
@@ -261,6 +261,14 @@
     <!-- 1.8.9 (083) -->
     <string name="favorite_enabled_title">收藏按钮</string>
     <string name="favorite_enabled_summary">在场游戏的信息行末尾显示心形，点一下即可收藏。</string>
+    <!-- ID-007 / ID-019 游戏启动 -->
+    <string name="game_launch_enabled_title">三击 START 启动游戏</string>
+    <string name="game_launch_enabled_summary">轮播到可启动的 GBA 画面时，三击 START 直接启动对应游戏；其它按键仍解锁到桌面。</string>
+    <string name="game_launch_enabled_help">首版仅支持 GBA（ES-DE 与天马G 的 GBA 库）→ RetroArch，且需要精确映射并已安装 RetroArch；找不到对应 ROM 时只提示、不会启动其它游戏。关掉后三击 START 与以前一样只是解锁。</string>
+    <string name="game_start_rom_missing">未找到对应 ROM</string>
+    <string name="game_start_emulator_missing">未找到可用的模拟器</string>
+    <string name="game_start_failed">启动失败</string>
+    <string name="game_start_hint">按 START 启动</string>
     <string name="log_enabled_title">记录诊断日志</string>
     <string name="log_enabled_summary">开启后会记录诊断日志</string>
     <string name="celebration_enabled_title">彩蛋</string>
@@ -316,7 +324,7 @@
     <string name="help_dismiss">知道了</string>
     <string name="help_scale_cart_body" formatted="false">锁屏角上卡带图的大小。100% 是默认，改完下次锁屏生效；只影响卡带图本身。</string>
     <string name="help_scale_box_body" formatted="false">锁屏角上 3D 盒封面的大小。100% 是默认，改完下次锁屏生效；只影响封面图，不影响文字。</string>
-    <string name="help_scale_logo_body" formatted="false">锁屏角上封面 Logo（盒封面上的游戏图标）的大小。100% 是默认，范围 70–130%，改完下次锁屏生效。</string>
+    <string name="help_scale_logo_body" formatted="false">锁屏角上封面 Logo（盒封面上的游戏图标）的大小。100% 是默认，范围 50–200%，改完下次锁屏生效。</string>
     <string name="media_playback_help">决定轮播里放什么：图片还是视频、哪些游戏平台参与、锁屏上要不要显示收藏按钮。平台一个都不勾，等于全部参与。</string>
     <string name="help_corners_body">四个角各放一样东西：游戏名称、游戏 Logo、3D 盒封面、卡带，也可以不显示。点某个角就能换；同一样东西只能放一个角，冲突时会问你是交换位置还是移动。下面的三个滑杆调的是对应图形的大小，改完下次锁屏生效。</string>
 </resources>

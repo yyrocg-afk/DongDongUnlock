@@ -119,6 +119,17 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var konamiBearView: android.widget.ImageView? = null
     private val konamiRipples = arrayOfNulls<TapRippleView>(2)
     private var volumeHudView: VolumeHudView? = null
+    // ID-007 R2 批 2: 三种失败提示各预建一个 TextView（建树时 setText），显示期只动 alpha。
+    private val lockNoticeViews = arrayOfNulls<TextView>(LOCK_NOTICE_COUNT)
+    // 实际呈现在面板上的条目（showMediaCover().present() 赋值）与 START 三击钉住的帧身份。
+    private var presentedClip: MediaClip? = null
+    private var startTripleClipId: String? = null
+    // 启动成功后的短吞键窗，避免模拟器冷启动期间按键落到桌面。
+    private var launchSettleUntil = 0L
+    // 启动过渡垫：保持锁屏原画面不透明，等 RetroArch 真实首帧出来再让 unlock() 淡出。
+    private var launchHoldPending = false
+    // ID-019 第三下 150ms 确认态：先让三点全亮/▶ 高亮与重震走完，再进入 preflight/启动。
+    private var pendingLaunchClip: MediaClip? = null
     // 1.7.1 (006): volume keys never reach onKeyEvent on this ROM (the system consumes them and
     // only the level changes), so the HUD is driven by the persisted volume setting instead.
     private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -134,6 +145,23 @@ class UnlockAccessibilityService : AccessibilityService() {
     private val volumeHudHide: Runnable = Runnable {
         volumeHudView?.animate()?.cancel()
         volumeHudView?.animate()?.alpha(0f)?.setDuration(VOLUME_HUD_FADE_MS)?.start()
+    }
+    private val lockNoticeHide = Runnable {
+        lockNoticeViews.forEach { view ->
+            if (view != null && view.alpha > 0f) {
+                view.animate().cancel()
+                view.animate().alpha(0f).setDuration(LOCK_NOTICE_FADE_OUT_MS).start()
+            }
+        }
+    }
+    private val launchSettleEnd = Runnable {
+        launchSettleUntil = 0L
+        Diag.i(TAG, "launch| settle_end")
+    }
+    private val launchConfirmRun = Runnable {
+        val clip = pendingLaunchClip ?: return@Runnable
+        pendingLaunchClip = null
+        attemptGameLaunch(clip)
     }
     private var mediaClips: List<MediaClip> = emptyList()
     private var mediaClipIndex = 0
@@ -163,7 +191,13 @@ class UnlockAccessibilityService : AccessibilityService() {
     // The scan must not share mediaDecoder: a 2700-folder walk takes 7-38 s, and while it runs
     // the first clamp's cover decode would queue behind it, which is exactly the first-lock
     // media the disk snapshot is meant to restore.
-    private val mediaScanExecutor = Executors.newSingleThreadExecutor()
+    // 2026-12-25: 扫描/建索引是纯后台活，线程降到 background 优先级，避免与前台设置页 / 锁屏抢 CPU。
+    private val mediaScanExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            runnable.run()
+        }, "media-scan")
+    }
     // 扫描结果提前在媒体线程上算好。天马G + ES-DE 一共 2700 条，这台机器上主线程扫一次要
     // 4.4 s，而唯一的调用点就在唤醒路径上，这段时间锁屏纯黑（判卷量的是遮黑层，所以还报 OK）。
     // 服务一连接就先扫；唤醒时缓存没命中就跳过本轮媒体，扫完自己补上开场。
@@ -174,6 +208,9 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var mediaClipsScanning = false
     // false when the cache came from disk: usable right away, but still due for a re-scan.
     private var mediaClipsCacheFresh = false
+    // ID-007 R2 批 1: 媒体条目 → ROM 精确映射索引。扫描线程整体替换，主线程只读引用；
+    // 批 1 只构建/落盘/打日志，不改按键行为。
+    @Volatile private var romIndex: RomIndex = RomIndex.EMPTY
     // 1.9.8: an auto scan is a once-per-service-session startup action, not a page-entry action.
     private var autoScanStarted = false
     /** 1.6 平台过滤的派生列表，跟着 [mediaClips] 与过滤集合一起失效。 */
@@ -587,6 +624,9 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var unlockFadeAnimator: ValueAnimator? = null
     private var revealTimelineAnimator: ValueAnimator? = null
     private var progressView: DotProgressView? = null
+    // ID-019: 媒体帧可启动时的「按 START 启动」小字（建树预建，显示期只动 alpha）。
+    private var startHintView: TextView? = null
+    private var startHintCycleRunning = false
     private var statusTimeView: TextView? = null
     private var statusBatteryView: TextView? = null
     private var statusBatteryIconView: BatteryIconView? = null
@@ -624,6 +664,21 @@ class UnlockAccessibilityService : AccessibilityService() {
         SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             mainHandler.removeCallbacks(appearanceRebuildRunnable)
             mainHandler.post(appearanceRebuildRunnable)
+        }
+
+    /**
+     * 2026-12-25 性能：锁屏热路径（每次按键、提示淡入淡出周期）不再调用
+     * MediaScreensaverSettingsStore.load；启动时读一次 game_launch_enabled，之后由偏好监听同步。
+     */
+    @Volatile
+    private var gameLaunchEnabledCache = MediaScreensaverSettingsStore.DEFAULT_GAME_LAUNCH_ENABLED
+    private var mediaPreferences: SharedPreferences? = null
+    private val mediaPreferenceListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            if (MediaScreensaverSettingsStore.isGameLaunchKey(key)) {
+                gameLaunchEnabledCache =
+                    MediaScreensaverSettingsStore.isGameLaunchEnabled(preferences)
+            }
         }
 
     private var dotShakeAnimator: ValueAnimator? = null
@@ -958,6 +1013,8 @@ class UnlockAccessibilityService : AccessibilityService() {
         mediaDotsShown = false
         mediaDotsCount = 0
         pressCounter.reset()
+        startTripleClipId = null
+        refreshLaunchVisual()
         fadeMediaDotsOut()
         val settings = MediaScreensaverSettingsStore.load(this)
         // A playing video keeps its own end-of-clip trigger; re-arming here would cut it short.
@@ -974,6 +1031,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         } else {
             pressDotsShown = false
             pressCounter.reset()
+            refreshLaunchVisual()
         }
     }
 
@@ -989,6 +1047,8 @@ class UnlockAccessibilityService : AccessibilityService() {
             // The count is spent once the dots start leaving, so a press during the fade
             // starts a fresh run at one instead of resurrecting the old three.
             pressCounter.reset()
+            startTripleClipId = null
+            refreshLaunchVisual()
             fadeMediaDotsOut()
             mainHandler.postDelayed(resumeMediaRotation, MEDIA_DOTS_FADE_MS)
         }
@@ -1233,6 +1293,11 @@ class UnlockAccessibilityService : AccessibilityService() {
             .registerOnSharedPreferenceChangeListener(behaviorPreferenceListener)
         LockAppearanceSettings.preferences(this)
             .registerOnSharedPreferenceChangeListener(appearancePreferenceListener)
+        MediaScreensaverSettingsStore.preferences(this).also { preferences ->
+            gameLaunchEnabledCache = MediaScreensaverSettingsStore.isGameLaunchEnabled(preferences)
+            preferences.registerOnSharedPreferenceChangeListener(mediaPreferenceListener)
+            mediaPreferences = preferences
+        }
 
         // 1.8.6 follow-up: both libraries have their own folder, so the snapshot cache is keyed
         // by the pair, not by the ES-DE folder alone. 1.5.19: decoding the 1.2 MB snapshot is
@@ -1240,6 +1305,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         val mediaSettings = MediaScreensaverSettingsStore.load(this)
         mediaScanExecutor.execute {
             restoreMediaClipsFromDisk(mediaSettings)
+            val indexRestored = restoreRomIndexFromDisk(mediaSettings)
             val usable = mediaClipsCache != null && mediaClipsCacheRoot == mediaSettings.mediaRootKey
             val autoScan = mediaSettings.autoScan
             // Scan once per app launch when the user asked for it; without that, only a
@@ -1251,9 +1317,12 @@ class UnlockAccessibilityService : AccessibilityService() {
                     prewarmMediaClips(mediaSettings, force = !usable)
                 } else {
                     Diag.i(TAG, "media| scan skipped auto=false " + clipSummary(mediaClipsCache!!))
+                    if (!indexRestored) rebuildRomIndex(mediaSettings)
                 }
             } else if (!usable) {
                 prewarmMediaClips(mediaSettings, force = true)
+            } else if (!indexRestored) {
+                rebuildRomIndex(mediaSettings)
             }
         }
 
@@ -1311,6 +1380,8 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
         // 1.9.7 (059): while the celebration plays, the pad must not queue a second unlock.
         if (konamiPlaying) return true
+        // ID-007 R2: 启动成功后的短静默窗（此时浮层已让出）；吞掉冷启动期间误按的键。
+        if (SystemClock.uptimeMillis() < launchSettleUntil) return true
         if (!lockCycleState.isLocked) return false
 
         // 1.7.1 (006): volume keys are passed through to the system (the panel it opens is behind
@@ -1414,6 +1485,8 @@ class UnlockAccessibilityService : AccessibilityService() {
             .unregisterOnSharedPreferenceChangeListener(behaviorPreferenceListener)
         LockAppearanceSettings.preferences(this)
             .unregisterOnSharedPreferenceChangeListener(appearancePreferenceListener)
+        mediaPreferences?.unregisterOnSharedPreferenceChangeListener(mediaPreferenceListener)
+        mediaPreferences = null
         mainHandler.removeCallbacksAndMessages(null)
         removeLockOverlay()
         super.onDestroy()
@@ -1449,6 +1522,10 @@ class UnlockAccessibilityService : AccessibilityService() {
         val icon = lockHomeIconView
         val dots = progressView
         val dotsBefore = dots?.currentAppearance()
+        // ID-019: 庆祝期间三点都保持星形；结束 restore 后按当前帧重新套用启动态。
+        dots?.setLaunchMode(false, UiPalette.GAME_LAUNCH_ACCENT)
+        dots?.cancelPulse()
+        updateStartHint(false)
         if (bear != null) {
             bear.visibility = View.VISIBLE
             bear.translationY = bear.height.toFloat().coerceAtLeast(320f)
@@ -1471,6 +1548,7 @@ class UnlockAccessibilityService : AccessibilityService() {
             bear?.visibility = View.INVISIBLE
             konamiRipples.forEach { ring -> ring?.visibility = View.INVISIBLE }
             if (dots != null && dotsBefore != null) dots.restoreAppearance(dotsBefore)
+            refreshLaunchVisual()
             unlock(false)
             Diag.i(TAG, "egg| konami unlock")
         }, KonamiTiming.totalMs(bear != null))
@@ -1478,7 +1556,8 @@ class UnlockAccessibilityService : AccessibilityService() {
 
     private fun glassTap(index: Int) {
         val root = lockOverlay as? android.view.ViewGroup ?: return
-        root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        vibrateOnce(LockBehaviorSettings.HAPTIC_MS_FLAT)
+        Diag.i(TAG, "egg| glassTap index=$index")
         root.animate().cancel()
         root.animate().scaleX(0.986f).scaleY(0.986f).setDuration(70L).withEndAction {
             root.animate().scaleX(1f).scaleY(1f).setDuration(90L).start()
@@ -1511,6 +1590,8 @@ class UnlockAccessibilityService : AccessibilityService() {
             lockOverlay?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
         cancelAutoScreenOff()
+        hideLockNotice()
+        updateStartHint(false)
         mainHandler.removeCallbacks(resetPresses)
         setLockOverlayFocusable(false)
         mainHandler.removeCallbacks(unlockWatchdog)
@@ -1577,6 +1658,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         if (!unlockPending) return
 
         unlockPending = false
+        launchHoldPending = false
         mainHandler.removeCallbacks(unlockWatchdog)
         Diag.i(TAG, "unlock| finish locked=" + lockCycleState.isLocked + " interactive=" + isScreenInteractive())
         if (!lockCycleState.isLocked) {
@@ -1602,6 +1684,7 @@ class UnlockAccessibilityService : AccessibilityService() {
 
     private fun clearPendingUnlock() {
         unlockPending = false
+        launchHoldPending = false
         mainHandler.removeCallbacks(unlockWatchdog)
         mainHandler.removeCallbacks(startUnlockFade)
         unlockFadeAnimator?.cancel()
@@ -1923,6 +2006,8 @@ class UnlockAccessibilityService : AccessibilityService() {
         stopMediaScreensaver(restoreContent = false, restoreIcon = false)
         clearPendingUnlock()
         resetLockRevealLayersForWake()
+        startHintView?.animate()?.cancel()
+        startHintView?.alpha = 0f
         clearWakeBrightnessHold()
         setLockOverlayWindowAlpha(0f)
         setLockOverlayTouchable(false)
@@ -2007,14 +2092,24 @@ class UnlockAccessibilityService : AccessibilityService() {
             KonamiGate.Action.PASS,
             -> Unit
         }
+        // ID-007 R2: 本下按键的可启动资格与帧身份（纯内存查询；模拟器解析留到第三下 preflight）。
+        val clip = presentedClip
+        val launchable = isLaunchablePresented()
+        val clipId = clip?.let(GameLaunchPolicy::clipIdentity)
         // While the carousel owns the dots they accumulate for as long as they are on screen:
         // the slow triple press the user performs on a pad must not be split into singles by
         // the one second gap rule. The idle timer, not the gap, clears that count.
-        val complete = pressCounter.recordPress(
-            keyCode,
-            now,
-            if (dotsOwnSchedule) Long.MAX_VALUE else MAX_PRESS_GAP_MS,
+        val pressResult = GameLaunchPolicy.recordPress(
+            counter = pressCounter,
+            keyCode = keyCode,
+            now = now,
+            gapMs = if (dotsOwnSchedule) Long.MAX_VALUE else MAX_PRESS_GAP_MS,
+            launchable = launchable,
+            clipId = clipId,
+            startClipId = startTripleClipId,
         )
+        startTripleClipId = pressResult.startClipId
+        val complete = pressResult.complete
 
         cancelAutoScreenOff()
         // While the carousel runs the media timer owns dim and sleep. Re-arming the lock
@@ -2026,6 +2121,8 @@ class UnlockAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(resetIconPresses)
         iconPressCounter.reset()
         updateProgress()
+        // ID-127：按键序列/末键变了，同步第三位 ▶ 条件（常量级，只动绘制态）。
+        refreshLaunchVisual()
         // A press before the carousel starts restarts its countdown, so the first wallpaper
         // never rotates out from under the dots (user report 2026-11-15 #3).
         if (mediaActive) {
@@ -2038,11 +2135,26 @@ class UnlockAccessibilityService : AccessibilityService() {
         // the dot row so the press is visible and not only felt.
         playUnlockPressHaptic(pressCounter.count)
         playDotShake(heavy = complete)
+        if (launchable && keyCode == GameLaunchPolicy.START_KEY) {
+            // ID-019: 可启动帧上按 START 时当前点放大 + 渐隐外环脉冲一次；第 3 下给 ▶ 高亮确认。
+            val dotIndex = if (complete) 2 else (pressCounter.count - 1).coerceIn(0, 1)
+            progressView?.pulseDot(dotIndex)
+        }
 
         if (complete) {
-            // The third dot already fired the confirm haptic; the old LONG_PRESS inside unlock()
-            // would double-fire within the same key event.
-            unlock(!hapticTiersEnabled, THIRD_DOT_DISPLAY_MS)
+            if (pressResult.launch && clip != null) {
+                // ID-007 R2 唯一分叉：可启动帧三击 START → 保留 150ms 确认态再启动；否则普通解锁。
+                startTripleClipId = null
+                pendingLaunchClip = clip
+                launchSettleUntil = SystemClock.uptimeMillis() + THIRD_DOT_DISPLAY_MS
+                mainHandler.removeCallbacks(launchSettleEnd)
+                mainHandler.removeCallbacks(launchConfirmRun)
+                mainHandler.postDelayed(launchConfirmRun, THIRD_DOT_DISPLAY_MS)
+            } else {
+                // The third dot already fired the confirm haptic; the old LONG_PRESS inside unlock()
+                // would double-fire within the same key event.
+                unlock(!hapticTiersEnabled, THIRD_DOT_DISPLAY_MS)
+            }
         } else if (!dotsOwnSchedule) {
             // While a dots row steps down on its own schedule a one second reset would blank
             // the count while the user is still deciding to press again.
@@ -2131,10 +2243,14 @@ class UnlockAccessibilityService : AccessibilityService() {
         pressDotsShown = false
         pressDotsCount = 0
         pressCounter.reset()
+        startTripleClipId = null
+        pendingLaunchClip = null
+        mainHandler.removeCallbacks(launchConfirmRun)
         lastDpadSignalKey = KeyEvent.KEYCODE_UNKNOWN
         lastDpadSignalAt = 0L
         lastDpadSignalFromHat = false
         updateProgress()
+        refreshLaunchVisual()
     }
 
     /**
@@ -2149,9 +2265,12 @@ class UnlockAccessibilityService : AccessibilityService() {
             Diag.w(TAG, "unlock| pending self_heal age=" + age)
             cancelPendingUnlock()
         }
+        if (pendingLaunchClip != null) return
         mainHandler.removeCallbacks(resetPresses)
         mainHandler.removeCallbacks(resetIconPresses)
         pressCounter.reset()
+        startTripleClipId = null
+        refreshLaunchVisual()
         val complete = iconPressCounter.recordPress(ICON_PRESS_KEY, SystemClock.elapsedRealtime())
         cancelAutoScreenOff()
         if (!mediaActive) scheduleAutoScreenOff()
@@ -2174,11 +2293,286 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun lockNoticeRes(index: Int): Int = when (index) {
+        0 -> R.string.game_start_rom_missing
+        1 -> R.string.game_start_emulator_missing
+        else -> R.string.game_start_failed
+    }
+
+    private fun lockNoticeIndex(resId: Int): Int = when (resId) {
+        R.string.game_start_rom_missing -> 0
+        R.string.game_start_emulator_missing -> 1
+        else -> 2
+    }
+
+    private fun showLockNotice(resId: Int) {
+        val index = lockNoticeIndex(resId)
+        Diag.i(TAG, "launch| notice=" + getString(resId))
+        mainHandler.removeCallbacks(lockNoticeHide)
+        lockNoticeViews.forEachIndexed { i, view ->
+            if (view == null) return@forEachIndexed
+            view.animate().cancel()
+            if (i == index) {
+                view.animate().alpha(1f).setDuration(LOCK_NOTICE_FADE_IN_MS).start()
+            } else if (view.alpha > 0f) {
+                view.animate().alpha(0f).setDuration(LOCK_NOTICE_FADE_OUT_MS).start()
+            }
+        }
+        if (lockNoticeViews[index] != null) {
+            mainHandler.postDelayed(lockNoticeHide, LOCK_NOTICE_FADE_IN_MS + LOCK_NOTICE_HOLD_MS)
+        }
+    }
+
+    private fun hideLockNotice() {
+        mainHandler.removeCallbacks(lockNoticeHide)
+        lockNoticeViews.forEach { view ->
+            if (view != null) {
+                view.animate().cancel()
+                view.alpha = 0f
+            }
+        }
+    }
+
+    /** ID-007 R2: 当前呈现帧是否具备启动资格（开关开 / 媒体呈现中 / 索引有唯一映射）。 */
+    private fun isLaunchablePresented(): Boolean {
+        val clip = presentedClip ?: return false
+        if (!lockCycleState.isLocked || !mediaActive || !mediaPresentationStarted) return false
+        if (!gameLaunchEnabledCache) return false
+        return romIndex.launchPlanFor(clip) != null
+    }
+
+    /** ID-019: 帧切换/索引变化/设置变化后同步 ▶ 启动态与「按 START 启动」提示（只动绘制态与 alpha）。 */
+    private fun refreshLaunchVisual() {
+        val launchable = isLaunchablePresented()
+        val dots = progressView
+        if (dots != null) {
+            // ID-127：只有可启动帧上按的是 START（且计数未清零）第三位才画 ▶。
+            val launchGlyph = GameLaunchPolicy.launchGlyphVisible(
+                launchable = launchable,
+                pressCount = pressCounter.count,
+                lastKeyCode = pressCounter.lastKeyCode,
+            )
+            dots.setLaunchMode(launchGlyph, UiPalette.GAME_LAUNCH_ACCENT)
+            if (!launchable) dots.cancelPulse()
+        }
+        updateStartHint(launchable)
+    }
+
+    private val startHintReveal: Runnable = Runnable {
+        if (!isLaunchablePresented()) return@Runnable
+        if (lockPromptStillVisible()) {
+            mainHandler.postDelayed(startHintReveal, START_HINT_RETRY_MS)
+            return@Runnable
+        }
+        beginStartHintCycle()
+    }
+
+    // 用户 2026-12-25：提示贴下沿并低频忽隐忽现；只跑一个 TextView 的 alpha，停时不占线程。
+    private val startHintFadeOut: Runnable = Runnable {
+        if (!startHintCycleRunning) return@Runnable
+        if (!isLaunchablePresented()) {
+            stopStartHintCycle()
+            return@Runnable
+        }
+        val hint = startHintView ?: return@Runnable
+        hint.animate().cancel()
+        hint.animate().alpha(0f).setDuration(START_HINT_FADE_OUT_MS).start()
+        mainHandler.removeCallbacks(startHintFadeIn)
+        mainHandler.postDelayed(
+            startHintFadeIn,
+            START_HINT_FADE_OUT_MS + START_HINT_HIDDEN_MS,
+        )
+    }
+
+    private val startHintFadeIn: Runnable = Runnable {
+        if (!startHintCycleRunning) return@Runnable
+        if (!isLaunchablePresented()) {
+            stopStartHintCycle()
+            return@Runnable
+        }
+        val hint = startHintView ?: return@Runnable
+        hint.animate().cancel()
+        hint.animate().alpha(1f).setDuration(START_HINT_FADE_IN_MS).start()
+        mainHandler.removeCallbacks(startHintFadeOut)
+        mainHandler.postDelayed(
+            startHintFadeOut,
+            START_HINT_FADE_IN_MS + START_HINT_VISIBLE_MS,
+        )
+    }
+
+    private fun beginStartHintCycle() {
+        val hint = startHintView ?: return
+        if (startHintCycleRunning) return
+        startHintCycleRunning = true
+        mainHandler.removeCallbacks(startHintFadeOut)
+        mainHandler.removeCallbacks(startHintFadeIn)
+        hint.animate().cancel()
+        hint.animate().alpha(1f).setDuration(START_HINT_FADE_IN_MS).start()
+        mainHandler.postDelayed(
+            startHintFadeOut,
+            START_HINT_FADE_IN_MS + START_HINT_VISIBLE_MS,
+        )
+    }
+
+    private fun cancelStartHintCycle() {
+        startHintCycleRunning = false
+        mainHandler.removeCallbacks(startHintReveal)
+        mainHandler.removeCallbacks(startHintFadeOut)
+        mainHandler.removeCallbacks(startHintFadeIn)
+    }
+
+    private fun stopStartHintCycle() {
+        cancelStartHintCycle()
+        val hint = startHintView ?: return
+        hint.animate().cancel()
+        if (hint.alpha > 0.01f) {
+            hint.animate().alpha(0f).setDuration(START_HINT_FADE_OUT_MS).start()
+        } else {
+            hint.alpha = 0f
+        }
+    }
+
+    /** 默认外观的「按同一按键3次解锁 / 或滑动屏幕解锁」还在淡出时，先不叠「按 START 启动」。 */
+    private fun lockPromptStillVisible(): Boolean {
+        val hintVisible = lockHintView?.let {
+            it.visibility == View.VISIBLE && it.alpha > 0.01f
+        } ?: false
+        val swipeVisible = lockSwipeHintView?.let {
+            it.visibility == View.VISIBLE && it.alpha > 0.01f
+        } ?: false
+        return hintVisible || swipeVisible
+    }
+
+    private fun updateStartHint(show: Boolean) {
+        val hint = startHintView ?: return
+        if (show) {
+            if (startHintCycleRunning) return
+            mainHandler.removeCallbacks(startHintReveal)
+            if (!lockPromptStillVisible()) {
+                beginStartHintCycle()
+            } else {
+                hint.animate().cancel()
+                hint.alpha = 0f
+                mainHandler.postDelayed(startHintReveal, START_HINT_RETRY_MS)
+            }
+        } else {
+            stopStartHintCycle()
+        }
+    }
+
+    /**
+     * ID-007 R2: 第三下 START 的唯一启动入口。所有 preflight 失败都不调用 unlock()：
+     * 提示一句、重置计数并恢复轮播/息屏计时，留在当前锁屏可重试。
+     */
+    private fun attemptGameLaunch(clip: MediaClip) {
+        val settings = MediaScreensaverSettingsStore.load(this)
+        val current = presentedClip
+        val sameClip = current != null &&
+            GameLaunchPolicy.clipIdentity(current) == GameLaunchPolicy.clipIdentity(clip)
+        val plan = if (sameClip) romIndex.launchPlanFor(clip) else null
+        val romFile = plan?.let { File(it.romPath) }
+        val romReadable = romFile != null && romFile.isFile && romFile.canRead()
+        val packageName = if (romReadable) GameLauncher.resolvePackage(this) else null
+        val args = if (packageName != null && romFile != null) {
+            GameLauncher.launchArgs(clip.library, clip.system, packageName, romFile.absolutePath)
+        } else {
+            null
+        }
+        val outcome = GameLaunchPolicy.preflightOutcome(
+            settingEnabled = settings.gameLaunchEnabled,
+            sameClip = sameClip,
+            hasPlan = plan != null,
+            romReadable = romReadable,
+            emulatorResolved = args != null,
+        )
+        val identity = GameLaunchPolicy.clipIdentity(clip)
+        when (outcome) {
+            GameLaunchOutcome.OK -> Unit
+            GameLaunchOutcome.ABORTED -> {
+                Diag.i(
+                    TAG,
+                    "launch| abort clip=" + identity + " enabled=" + settings.gameLaunchEnabled +
+                        " same_clip=" + sameClip + " plan=" + (plan != null),
+                )
+                resetLaunchAttempt()
+                return
+            }
+            GameLaunchOutcome.ROM_MISSING -> {
+                Diag.w(TAG, "launch| rom_missing clip=" + identity + " rom=" + (plan?.romPath ?: ""))
+                showLockNotice(R.string.game_start_rom_missing)
+                resetLaunchAttempt()
+                return
+            }
+            GameLaunchOutcome.EMULATOR_MISSING -> {
+                Diag.w(TAG, "launch| emulator_missing clip=" + identity)
+                showLockNotice(R.string.game_start_emulator_missing)
+                resetLaunchAttempt()
+                return
+            }
+            GameLaunchOutcome.LAUNCH_ERROR -> Unit
+        }
+        val launchArgs = args ?: return
+        Diag.i(
+            TAG,
+            "launch| attempt clip=" + identity + " pkg=" + launchArgs.packageName +
+                " core=" + launchArgs.libretroPath + " rom=" + launchArgs.romPath,
+        )
+        val failure = runCatching { startActivity(GameLauncher.buildIntent(launchArgs)) }.exceptionOrNull()
+        if (GameLaunchPolicy.startActivityOutcome(failure == null) != GameLaunchOutcome.OK) {
+            Diag.w(TAG, "launch| start_failed clip=" + identity + " pkg=" + launchArgs.packageName, failure)
+            showLockNotice(R.string.game_start_failed)
+            resetLaunchAttempt()
+            return
+        }
+        launchSettleUntil = SystemClock.uptimeMillis() + LAUNCH_SETTLE_MS
+        mainHandler.removeCallbacks(launchSettleEnd)
+        mainHandler.postDelayed(launchSettleEnd, LAUNCH_SETTLE_MS)
+        Diag.i(
+            TAG,
+            "launch| started clip=" + identity + " pkg=" + launchArgs.packageName +
+                " settle=" + LAUNCH_SETTLE_MS + "ms",
+        )
+        // 必须先 startActivity 再 unlock()：复用现有淡出/隐藏浮层收尾，让 RetroArch 显示出来。
+        // 录屏/日志实测 RA 启动过渡约 0.75s、真实首帧约 1.0-1.2s；期间必须保持锁屏不透明，
+        // 否则会露出底层桌面/启动器过渡截图。只延迟淡出起点并跳过媒体淡出，不改窗口尺寸/层级。
+        launchHoldPending = true
+        cancelAdvance()
+        mainHandler.removeCallbacks(mediaSleepTick)
+        mainHandler.removeCallbacks(dimMediaScreensaver)
+        mainHandler.removeCallbacks(autoOffMediaScreensaver)
+        mediaAutoOffScheduled = false
+        unlock(false, LAUNCH_UNLOCK_DELAY_MS)
+    }
+
+    private fun resetLaunchAttempt() {
+        startTripleClipId = null
+        pendingLaunchClip = null
+        mainHandler.removeCallbacks(launchConfirmRun)
+        mainHandler.removeCallbacks(launchSettleEnd)
+        launchSettleUntil = 0L
+        mainHandler.removeCallbacks(resetPresses)
+        mainHandler.removeCallbacks(mediaDotsStep)
+        pressCounter.reset()
+        progressView?.cancelPulse()
+        if (mediaActive) {
+            mediaDotsShown = false
+            mediaDotsCount = 0
+            fadeMediaDotsOut()
+            updateProgress()
+            mainHandler.removeCallbacks(resumeMediaRotation)
+            mainHandler.postDelayed(resumeMediaRotation, MEDIA_DOTS_FADE_MS)
+        } else {
+            updateProgress()
+        }
+        refreshLaunchVisual()
+    }
+
     private fun resetIconPressProgress() {
         if (unlockPending) return
         mainHandler.removeCallbacks(resetIconPresses)
         iconPressCounter.reset()
         updateProgress()
+        refreshLaunchVisual()
     }
 
     /** 1.8.8 (066): the finger position drives the row while it is down. */
@@ -2562,17 +2956,23 @@ class UnlockAccessibilityService : AccessibilityService() {
         lockHintView?.animate()?.cancel()
         lockSwipeHintView?.animate()?.cancel()
         progressView?.animate()?.cancel()
+        startHintView?.animate()?.cancel()
         lockStatusBarView?.animate()?.cancel()
         cancelBackgroundLayerAnimations()
     }
 
     private fun resetLockRevealLayersForWake() {
         cancelLockRevealAnimations()
+        cancelStartHintCycle()
         lockContentView?.alpha = 1f
         lockDetailView?.alpha = 1f
         lockHintView?.alpha = 0f
         lockSwipeHintView?.alpha = 0f
         progressView?.alpha = 0f
+        startHintView?.animate()?.cancel()
+        startHintView?.alpha = 0f
+        progressView?.cancelPulse()
+        progressView?.setLaunchMode(false, UiPalette.GAME_LAUNCH_ACCENT)
         mainHandler.removeCallbacks(pressDotsStep)
         pressDotsShown = false
         pressDotsCount = 0
@@ -3618,7 +4018,13 @@ class UnlockAccessibilityService : AccessibilityService() {
             }
         }
         scale(mediaLogoViews, dp(268), dp(88), settings.scaleOf(MediaCornerItem.LOGO))
-        scale(box3dArt?.views, propsWidth, propsHeight, settings.scaleOf(MediaCornerItem.BOX_3D))
+        // ID-121：3D 盒（ES-DE 3dboxes）是宽画幅，同基准框下比卡带显得小；单独放大基准框。
+        scale(
+            box3dArt?.views,
+            (propsWidth * BOX3D_BASE_SCALE).toInt(),
+            (propsHeight * BOX3D_BASE_SCALE).toInt(),
+            settings.scaleOf(MediaCornerItem.BOX_3D),
+        )
         scale(physicalArt?.views, propsWidth, propsHeight, settings.scaleOf(MediaCornerItem.CART))
 
         place(mediaInfoViews, MediaCornerItem.INFO, horizontal = 12, top = 8, bottom = 8)
@@ -3656,7 +4062,11 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
         if (box3dArt == null) {
             val views = newViews()
-            val params = baseCornerParams(artWidth, artHeight, Gravity.BOTTOM or Gravity.START)
+            val params = baseCornerParams(
+                (artWidth * BOX3D_BASE_SCALE).toInt(),
+                (artHeight * BOX3D_BASE_SCALE).toInt(),
+                Gravity.BOTTOM or Gravity.START,
+            )
             views.forEach { view -> container.addView(view, params) }
             box3dArt = CornerArt(views)
         }
@@ -3716,6 +4126,67 @@ class UnlockAccessibilityService : AccessibilityService() {
             " took=" + (SystemClock.uptimeMillis() - started) + "ms size=" + file.length())
     }
 
+    /**
+     * ID-007 R2 批 1: 从 `rom_index.tsv` 恢复启动索引。header 版本或 rootKey（媒体根 / ROM 根 /
+     * ES-DE 应用数据目录）不匹配、文件缺失时返回 false，由调用方在后台线程重建。
+     */
+    private fun restoreRomIndexFromDisk(settings: MediaScreensaverSettings): Boolean {
+        if (!MediaStorageAccess.hasAccess(this)) {
+            romIndex = RomIndex.EMPTY
+            Diag.i(TAG, "launch| index skip=no_access plans=0")
+            return true
+        }
+        val file = RomIndexStore.file(filesDir)
+        if (!file.isFile) return false
+        val roots = RomIndexBuilder.resolveRoots(settings.rootDirectory, settings.tianmaRootDirectory)
+        val started = SystemClock.uptimeMillis()
+        val index = try {
+            RomIndexStore.decode(file.readText(), roots.key)
+        } catch (error: Throwable) {
+            Diag.w(TAG, "launch| index cache read failed", error)
+            null
+        }
+        if (index == null) {
+            Diag.i(TAG, "launch| index cache miss")
+            return false
+        }
+        romIndex = index
+        mainHandler.post { refreshLaunchVisual() }
+        Diag.i(TAG, "launch| index restored plans=" + index.size +
+            " took=" + (SystemClock.uptimeMillis() - started) + "ms size=" + file.length())
+        return true
+    }
+
+    /**
+     * ID-007 R2 批 1: 在媒体扫描线程重建 GBA 精确映射索引并落盘。首版只解析 ES-DE
+     * `gamelists/gba/gamelist.xml` 与天马 `Roms/GBA/metadata.pegasus.txt`；权限缺失给空索引。
+     */
+    private fun rebuildRomIndex(settings: MediaScreensaverSettings) {
+        if (!MediaStorageAccess.hasAccess(this)) {
+            romIndex = RomIndex.EMPTY
+            Diag.i(TAG, "launch| index skip=no_access plans=0")
+            return
+        }
+        val started = SystemClock.uptimeMillis()
+        val result = try {
+            RomIndexBuilder.buildAndResolve(
+                settings.rootDirectory,
+                settings.tianmaRootDirectory,
+                hasStorageAccess = true,
+            )
+        } catch (error: Throwable) {
+            Diag.w(TAG, "launch| index build failed", error)
+            return
+        }
+        romIndex = result.index
+        mainHandler.post { refreshLaunchVisual() }
+        if (!RomIndexStore.persist(filesDir, result.roots.key, result.index)) {
+            Diag.w(TAG, "launch| index write failed")
+        }
+        Diag.i(TAG, "launch| index " + result.index.stats.summary() +
+            " took=" + (SystemClock.uptimeMillis() - started) + "ms")
+    }
+
     private fun prewarmMediaClips(settings: MediaScreensaverSettings, force: Boolean = false) {
         val key = settings.mediaRootKey
         if (mediaClipsScanning) return
@@ -3765,6 +4236,7 @@ class UnlockAccessibilityService : AccessibilityService() {
                 Diag.w(TAG, "media| disk_cache write failed", error)
             }
         }
+        rebuildRomIndex(settings)
         mainHandler.post {
             mediaClipsScanning = false
             mediaClipsCache = scanned
@@ -4016,7 +4488,10 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
 
         fun present(showCover: Boolean) {
+            // ID-007 R2: presentedClip 只在真正呈现时赋值，避免把解码中/失败的条目当成当前帧。
+            presentedClip = clip
             beginMediaPresentation(settings, fadeMs)
+            refreshLaunchVisual()
             showMediaBackdrop(bitmap, settings.blurBackground, firstClip, fadeMs)
             if (showCover) showMediaCoverBitmap(bitmap, firstClip, fadeMs)
             showMediaInfo(settings, clip, fadeMs)
@@ -4457,6 +4932,8 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
 
     private fun fadeOutMediaForUnlock() {
+        // 启动过渡垫期间保持锁屏原画面不透明；媒体清理交给 finishUnlock -> hideLockOverlay。
+        if (launchHoldPending) return
         if (!mediaActive && !mediaPresentationStarted) return
         mediaActive = false
         if (mediaFadeToOffPending) {
@@ -4849,6 +5326,16 @@ class UnlockAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(mediaDotsStep)
         mediaActive = false
         mediaPresentationStarted = false
+        presentedClip = null
+        startTripleClipId = null
+        pendingLaunchClip = null
+        mainHandler.removeCallbacks(launchConfirmRun)
+        mainHandler.removeCallbacks(launchSettleEnd)
+        launchSettleUntil = 0L
+        hideLockNotice()
+        progressView?.cancelPulse()
+        progressView?.setLaunchMode(false, UiPalette.GAME_LAUNCH_ACCENT)
+        updateStartHint(false)
         mediaAutoOffScheduled = false
         mediaDotsShown = false
         mediaDotsCount = 0
@@ -5243,6 +5730,44 @@ class UnlockAccessibilityService : AccessibilityService() {
             centeredTopMarginPx(dp(8) - dp(LOCK_TEXT_SHADOW_PAD_BOTTOM_DP)),
         )
 
+        // ID-007 R2: 三种失败提示在建树时各预建一个 TextView（setText 只做这一次），显示期只动
+        // alpha；放在 unlockPrompt 上方同一中心列，随文本缩放一起上移，不压三点行。
+        val notices = Array(LOCK_NOTICE_COUNT) { index ->
+            lockText(
+                getString(lockNoticeRes(index)),
+                14,
+                Color.WHITE,
+                textScale,
+                shadow = true,
+            ).apply {
+                alpha = 0f
+                maxLines = 2
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }.also { lockNoticeViews[index] = it }
+        }
+        val promptColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        notices.forEach { notice ->
+            promptColumn.addView(
+                notice,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        promptColumn.addView(
+            unlockPrompt,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         val promptParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -5252,7 +5777,39 @@ class UnlockAccessibilityService : AccessibilityService() {
             rightMargin = dp(24)
             bottomMargin = dp(40)
         }
-        details.addView(unlockPrompt, promptParams)
+        details.addView(promptColumn, promptParams)
+
+        // ID-019: 可启动帧的「按 START 启动」小字，建树时预建；位于三点行正上方、不占布局流，
+        // 仅 alpha 淡入淡出；不压四角道具与左侧信息。
+        val startHint = lockText(
+            getString(R.string.game_start_hint),
+            12,
+            Color.WHITE,
+            textScale,
+            shadow = true,
+        ).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        startHintView = startHint
+        details.addView(
+            startHint,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
+            ).apply {
+                leftMargin = dp(24)
+                rightMargin = dp(24)
+                // 贴屏幕下沿：文字视图底部留 2dp，阴影内边距自带 9dp，可见字形距底约 11dp；
+                // 三点行在 40dp 之上，150% 字号下也不与提示重叠。
+                bottomMargin = dp(2)
+            },
+        )
 
         // Last child so it covers every layer, including the media carousel. Created once and
         // only ever moved by alpha: adding or removing it at wake would relayout the window.
@@ -5386,9 +5943,12 @@ class UnlockAccessibilityService : AccessibilityService() {
         lockBackgroundImageView = null
         lockSolidBackgroundView = null
         progressView = null
+        startHintView = null
         lockScrimView = null
         lockHomeIconView = null
         volumeHudView = null
+        mainHandler.removeCallbacks(lockNoticeHide)
+        lockNoticeViews.fill(null)
         konamiBearView = null
         konamiRipples.fill(null)
         clearLockStatusViews()
@@ -5879,6 +6439,19 @@ class UnlockAccessibilityService : AccessibilityService() {
         private const val VOLUME_HUD_KEY_DELAY_MS = 120L
         private const val VOLUME_HUD_FADE_MS = 240L
         private const val THIRD_DOT_DISPLAY_MS = 150L
+        // ID-007 R2: 失败提示约 2 秒后淡出；启动成功后的短吞键窗。
+        private const val LOCK_NOTICE_COUNT = 3
+        private const val LOCK_NOTICE_HOLD_MS = 2_000L
+        private const val LOCK_NOTICE_FADE_IN_MS = 100L
+        private const val LOCK_NOTICE_FADE_OUT_MS = 220L
+        private const val START_HINT_FADE_IN_MS = 500L
+        private const val START_HINT_FADE_OUT_MS = 500L
+        private const val START_HINT_VISIBLE_MS = 2_200L
+        private const val START_HINT_HIDDEN_MS = 1_500L
+        private const val START_HINT_RETRY_MS = 40L
+        private const val LAUNCH_SETTLE_MS = 400L
+        // R2 §8.4 过渡垫：保持锁屏原画面直到 RetroArch 真实首帧出来，再开始 150ms 淡出。
+        private const val LAUNCH_UNLOCK_DELAY_MS = 1_100L
         private const val UNLOCK_FADE_OUT_MS = 150L
         // 1.7.6 (ID-060): a pending unlock older than this lost its fade; the next press ages it
         // out instead of being swallowed.
@@ -5940,8 +6513,10 @@ private const val FLASH_JUMP_DELTA = 0.34f
 private const val FLASH_TRACE_KEEP = 5
 private const val FLASH_TRACE_SEPARATOR = "||"
         private const val MEDIA_DOTS_STEP_MS = 280L
-        // 1.5.10: dimmer, so the blurred backdrop stops competing with the artwork.
-        private const val MEDIA_BACKDROP_ALPHA = 0.18f
+        // 1.5.10 曾压到 0.18「让背景不要抢主体」；2026-12-26（ID-134）用户反馈过黑、要求提亮一版。
+        private const val MEDIA_BACKDROP_ALPHA = 0.32f
+        // ID-121：3D 盒基准框系数（相对卡带/封面的 propsWidth × propsHeight）。
+        private const val BOX3D_BASE_SCALE = 1.35f
         // 1.5.10: the first backdrop used to appear at full alpha in one frame, a visible cut.
         private const val MEDIA_BACKDROP_FADE_MS = 220L
         private const val MEDIA_KEY_IDLE_MS = 3_000L

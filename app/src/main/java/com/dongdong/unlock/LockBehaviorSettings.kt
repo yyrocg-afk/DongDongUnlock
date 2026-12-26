@@ -22,7 +22,8 @@ internal object LockBehaviorSettings {
     const val MIN_SCREEN_OFF_SECONDS = 3
     const val MAX_SCREEN_OFF_SECONDS = 30
     const val DEFAULT_SCREEN_OFF_SECONDS = 10
-    val DEFAULT_REVEAL_PACE = RevealPace.SLOW
+    // 2026-12-26（ID-132）：用户要求「启动动画（亮屏过渡动画）」预设值调为标准。
+    val DEFAULT_REVEAL_PACE = RevealPace.STANDARD
     const val DEFAULT_HAPTIC_TIERS_ENABLED = true
 
     /**

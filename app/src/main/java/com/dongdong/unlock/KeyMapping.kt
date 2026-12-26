@@ -51,6 +51,38 @@ internal object KeyMapping {
 
     fun defaultFor(role: String): Int = defaults[role] ?: KeyEvent.KEYCODE_UNKNOWN
 
+    /** 2.0.0 (ID-139): what a backup stores — raw stored codes, before any A/B swap is applied. */
+    data class RawState(
+        val onboardingDone: Boolean,
+        val swapAb: Boolean,
+        val rawKeys: Map<String, Int>,
+    )
+
+    /** Pure: fills never-recorded roles with their defaults, never applies [load]'s swap. */
+    fun rawKeys(stored: Map<String, Int>): Map<String, Int> =
+        roles.associateWith { role -> stored[role] ?: defaultFor(role) }
+
+    fun rawState(context: Context): RawState {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stored = roles.mapNotNull { role ->
+            if (prefs.contains(PREFIX + role)) role to prefs.getInt(PREFIX + role, defaultFor(role)) else null
+        }.toMap()
+        return RawState(
+            onboardingDone = prefs.getBoolean(KEY_DONE, false),
+            swapAb = prefs.getBoolean(KEY_SWAP, false),
+            rawKeys = rawKeys(stored),
+        )
+    }
+
+    fun restoreRaw(context: Context, state: RawState) {
+        val keys = rawKeys(state.rawKeys)
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).previewSafeEdit()
+        editor.putBoolean(KEY_DONE, state.onboardingDone)
+        editor.putBoolean(KEY_SWAP, state.swapAb)
+        roles.forEach { role -> editor.putInt(PREFIX + role, keys.getValue(role)) }
+        editor.apply()
+    }
+
     /** Applies the recorded codes and, when asked, swaps the two face buttons. Pure for the test. */
     fun resolve(stored: Map<String, Int>, swap: Boolean): Map<String, Int> {
         val merged = defaults + stored

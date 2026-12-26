@@ -43,7 +43,7 @@ internal data class MediaScreensaverSettings(
     // 1.8.6 follow-up: 天马G's own folder. Blank means its fixed Roms folder, so an untouched
     // install behaves exactly as before.
     val tianmaMediaRoot: String = "",
-    // 1.7.5 (004): per-element size in percent, 70–130, default 100. The lock screen applies it
+    // 1.7.5 (004): per-element size in percent, 50–200, default 100. The lock screen applies it
     // while the overlay is assembled, never on a visible frame (HANDOFF §0.6).
     val logoScalePercent: Int = MediaScreensaverSettingsStore.DEFAULT_CORNER_SCALE_PERCENT,
     val boxArtScalePercent: Int = MediaScreensaverSettingsStore.DEFAULT_CORNER_SCALE_PERCENT,
@@ -51,6 +51,8 @@ internal data class MediaScreensaverSettings(
     // 1.8.9 (083): the heart at the end of the game-info line. Off by default — it is a
     // tap target on the lock screen, so it only appears when the user asks for it.
     val favoriteEnabled: Boolean = MediaScreensaverSettingsStore.DEFAULT_FAVORITE_ENABLED,
+    // ID-007 R2: triple START on a launchable GBA frame launches RetroArch instead of unlocking.
+    val gameLaunchEnabled: Boolean = MediaScreensaverSettingsStore.DEFAULT_GAME_LAUNCH_ENABLED,
 ) {
     val rootDirectory: File
         get() = if (mediaRoot.isBlank()) {
@@ -167,18 +169,41 @@ internal fun defaultCornerItem(
     else -> MediaCornerItem.NONE
 }
 
+/**
+ * 2026-12-25 性能：`load()` 的旧版单根迁移判断每次都要扫两棵目录树（只设了 ES-DE 根、没设天马根时，
+ * 每次按键 / 提示周期 / 设置页重组都会触发 600+ 次 stat）。同一条路径只探测一次，根目录被改写时
+ * 由 [MediaScreensaverSettingsStore] 的 set/reset 失效重新探测。
+ */
+internal class LegacyTianmaProbeCache {
+    private var probedPath: String? = null
+    private var migrate = false
+
+    fun shouldMigrate(candidate: String, probe: (String) -> Boolean): Boolean {
+        if (probedPath == candidate) return migrate
+        val result = probe(candidate)
+        probedPath = candidate
+        migrate = result
+        return result
+    }
+
+    fun invalidate() {
+        probedPath = null
+    }
+}
+
 internal object MediaScreensaverSettingsStore {
     const val DEFAULT_ENABLED = false
     const val MIN_COVER_SECONDS = 1
     const val MAX_COVER_SECONDS = 8
-    const val DEFAULT_COVER_SECONDS = 2
+    // 2026-12-26（ID-133）：用户要求预设值「封面停留时间 5 秒、锁屏出现后延迟 5 秒」。
+    const val DEFAULT_COVER_SECONDS = 5
     const val MIN_START_DELAY_SECONDS = 0
     const val MAX_START_DELAY_SECONDS = 15
-    // 1.9.3: the carousel used to wait three seconds after the lock screen appeared, which made
-    // the first frame feel late on a cold wake. One second still hides the cover fade.
-    const val DEFAULT_START_DELAY_SECONDS = 1
+    // 1.9.3 曾把默认延迟压到 1 秒；2026-12-26（ID-133）按用户要求改回 5 秒。
+    const val DEFAULT_START_DELAY_SECONDS = 5
     const val DEFAULT_KEEP_SCREEN_ON = false
-    const val DEFAULT_BLUR_BACKGROUND = false
+    // 2026-12-26（ID-134）：用户要求模糊背景填充默认开启。
+    const val DEFAULT_BLUR_BACKGROUND = true
     const val DEFAULT_SHOW_GAME_INFO = true
     const val DEFAULT_SCANLINES = false
     const val DEFAULT_SHOW_LOGO = true
@@ -193,10 +218,11 @@ internal object MediaScreensaverSettingsStore {
     const val DEFAULT_QUIET_END_MINUTES = 8 * 60
     const val DEFAULT_HEADPHONES_SKIP_QUIET = true
     @JvmStatic
-    val DEFAULT_PLAYBACK_MODE: MediaPlaybackMode = MediaPlaybackMode.IMAGES
+    val DEFAULT_PLAYBACK_MODE: MediaPlaybackMode = MediaPlaybackMode.VIDEOS
     const val DEFAULT_FIT_VIDEO = false
-    const val DEFAULT_SHOW_BOTTOM_LEFT_ART = true
-    const val DEFAULT_SHOW_BOTTOM_RIGHT_ART = true
+    // 2026-12-26（ID-131）：四角预设只保留左上游戏名称、右上游戏 Logo；左下、右下默认不显示。
+    const val DEFAULT_SHOW_BOTTOM_LEFT_ART = false
+    const val DEFAULT_SHOW_BOTTOM_RIGHT_ART = false
 
     /** Empty = all platforms. Stored comma separated; folder names may contain spaces. */
     @JvmStatic
@@ -208,14 +234,17 @@ internal object MediaScreensaverSettingsStore {
     const val MAX_COVER_FADE_MS = 2000
     const val DEFAULT_COVER_FADE_MS = 900
     // 1.7.5 (004): the three corner props scale between these bounds.
-    const val MIN_CORNER_SCALE_PERCENT = 70
-    const val MAX_CORNER_SCALE_PERCENT = 130
+    // 2026-12-26（ID-121）：用户要求放宽可调范围，70–130 → 50–200。
+    const val MIN_CORNER_SCALE_PERCENT = 50
+    const val MAX_CORNER_SCALE_PERCENT = 200
     const val DEFAULT_CORNER_SCALE_PERCENT = 100
     const val MIN_AUTO_OFF_SECONDS = 15
     const val MAX_AUTO_OFF_SECONDS = 300
     const val DEFAULT_AUTO_OFF_SECONDS = 60
     // 1.8.9 (083): see [MediaScreensaverSettings.favoriteEnabled].
     const val DEFAULT_FAVORITE_ENABLED = false
+    // ID-007 R2: triple START launches the mapped GBA game by default.
+    const val DEFAULT_GAME_LAUNCH_ENABLED = true
 
     private const val PREFERENCES_NAME = "media_screensaver"
     private const val KEY_ENABLED = "enabled"
@@ -245,28 +274,45 @@ internal object MediaScreensaverSettingsStore {
     // own folder; KEY_MEDIA_ROOT stays the ES-DE one for backward compatibility.
     private const val KEY_TIANMA_ROOT = "tianma_root"
     private const val KEY_FAVORITE_ENABLED = "favorite_enabled"
+    private const val KEY_GAME_LAUNCH_ENABLED = "game_launch_enabled"
     private const val KEY_LOGO_SCALE_PERCENT = "logo_scale_percent"
     private const val KEY_BOX_ART_SCALE_PERCENT = "box_art_scale_percent"
     private const val KEY_CART_ART_SCALE_PERCENT = "cart_art_scale_percent"
+
+    private val legacyProbe = LegacyTianmaProbeCache()
+
+    /** 供服务监听 `game_launch_enabled` 变更（锁屏热路径不再每次 [load]）。 */
+    fun preferences(context: Context): android.content.SharedPreferences =
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+
+    /** 只读一个布尔值，不触发 [load] 的全量解析与旧根迁移探测。 */
+    fun isGameLaunchEnabled(preferences: android.content.SharedPreferences): Boolean =
+        preferences.getBoolean(KEY_GAME_LAUNCH_ENABLED, DEFAULT_GAME_LAUNCH_ENABLED)
+
+    /** 监听者判断「是否与 game_launch_enabled 有关」用；key 为 null 表示清空。 */
+    fun isGameLaunchKey(key: String?): Boolean =
+        key == null || key == KEY_GAME_LAUNCH_ENABLED
 
     fun load(
         context: Context,
         previewMediaRoot: String? = null,
         previewTianmaRoot: String? = null,
     ): MediaScreensaverSettings {
-        val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val preferences = preferences(context)
         // 1.8.6 follow-up: before the split both rows wrote KEY_MEDIA_ROOT, so a folder that only
         // looks like 天马G was really the user's Tianma pick. Move it to its own key once and let
         // ES-DE fall back to its default, instead of leaving one row permanently "not found".
         var esdeStorage = preferences.getString(KEY_MEDIA_ROOT, null)?.takeIf { it.isNotBlank() }
         var tianmaStorage = preferences.getString(KEY_TIANMA_ROOT, null)?.takeIf { it.isNotBlank() }
-        if (tianmaStorage == null && esdeStorage != null) {
-            val legacy = File(esdeStorage!!)
-            if (MediaLibrary.looksLikeTianma(legacy).ok && !MediaLibrary.looksLikeEsde(legacy).ok) {
-                edit(context).putString(KEY_TIANMA_ROOT, esdeStorage).remove(KEY_MEDIA_ROOT).apply()
-                tianmaStorage = esdeStorage
-                esdeStorage = null
-            }
+        val storedRoot = esdeStorage
+        if (tianmaStorage == null && storedRoot != null && legacyProbe.shouldMigrate(storedRoot) {
+                path ->
+            val legacy = File(path)
+            MediaLibrary.looksLikeTianma(legacy).ok && !MediaLibrary.looksLikeEsde(legacy).ok
+        }) {
+            edit(context).putString(KEY_TIANMA_ROOT, storedRoot).remove(KEY_MEDIA_ROOT).apply()
+            tianmaStorage = storedRoot
+            esdeStorage = null
         }
         // 1.6.1: corner assignment is one preference key per corner. Configs written by 1.5.x have
         // no corner keys, so each corner falls back to where its old switch used to draw the prop.
@@ -334,6 +380,10 @@ internal object MediaScreensaverSettingsStore {
                 preferences.getInt(KEY_CART_ART_SCALE_PERCENT, DEFAULT_CORNER_SCALE_PERCENT),
             ),
             favoriteEnabled = preferences.getBoolean(KEY_FAVORITE_ENABLED, DEFAULT_FAVORITE_ENABLED),
+            gameLaunchEnabled = preferences.getBoolean(
+                KEY_GAME_LAUNCH_ENABLED,
+                DEFAULT_GAME_LAUNCH_ENABLED,
+            ),
         )
     }
 
@@ -349,6 +399,11 @@ internal object MediaScreensaverSettingsStore {
     /** 1.8.9 (083): show a tappable heart at the end of the game-info line. */
     fun setFavoriteEnabled(context: Context, enabled: Boolean) {
         edit(context).putBoolean(KEY_FAVORITE_ENABLED, enabled).apply()
+    }
+
+    /** ID-007 R2: triple START on a launchable GBA frame launches RetroArch when on. */
+    fun setGameLaunchEnabled(context: Context, enabled: Boolean) {
+        edit(context).putBoolean(KEY_GAME_LAUNCH_ENABLED, enabled).apply()
     }
 
     /** 1.7.5 (004): pure clamp, so a hand-edited pref cannot shrink a prop to nothing. */
@@ -380,6 +435,7 @@ internal object MediaScreensaverSettingsStore {
      * future storage change keeps resolving correctly; every other folder is kept absolute.
      */
     fun setMediaRoot(context: Context, path: String) {
+        legacyProbe.invalidate()
         val trimmed = path.trim()
         if (trimmed.isEmpty() || trimmed == defaultMediaRoot().absolutePath) {
             edit(context).remove(KEY_MEDIA_ROOT).apply()
@@ -389,11 +445,13 @@ internal object MediaScreensaverSettingsStore {
     }
 
     fun resetMediaRoot(context: Context) {
+        legacyProbe.invalidate()
         edit(context).remove(KEY_MEDIA_ROOT).apply()
     }
 
     /** 1.8.6 follow-up: 天马G's folder. Its default (`Roms`) is stored as "no key". */
     fun setTianmaRoot(context: Context, path: String) {
+        legacyProbe.invalidate()
         val trimmed = path.trim()
         if (trimmed.isEmpty() || trimmed == defaultTianmaRoot().absolutePath) {
             edit(context).remove(KEY_TIANMA_ROOT).apply()
@@ -403,6 +461,7 @@ internal object MediaScreensaverSettingsStore {
     }
 
     fun resetTianmaRoot(context: Context) {
+        legacyProbe.invalidate()
         edit(context).remove(KEY_TIANMA_ROOT).apply()
     }
 
@@ -576,14 +635,12 @@ internal object MediaScreensaverSettingsStore {
     private const val ALL_TOKEN = "*"
 
     fun reset(context: Context) {
+        legacyProbe.invalidate()
         edit(context).clear().apply()
     }
 
     private fun playbackModeOf(raw: String?): MediaPlaybackMode =
         MediaPlaybackMode.values().firstOrNull { it.name == raw } ?: DEFAULT_PLAYBACK_MODE
 
-    private fun edit(context: Context) = context.getSharedPreferences(
-        PREFERENCES_NAME,
-        Context.MODE_PRIVATE,
-    ).previewSafeEdit()
+    private fun edit(context: Context) = preferences(context).previewSafeEdit()
 }

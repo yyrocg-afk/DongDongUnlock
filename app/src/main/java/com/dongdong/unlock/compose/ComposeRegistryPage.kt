@@ -25,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +40,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -154,12 +158,17 @@ internal fun loadSettingsState(
     appearance = LockAppearanceSettings.load(context),
     behavior = LockBehaviorSettings.load(context),
     media = MediaScreensaverSettingsStore.load(context, previewMediaRoot, previewTianmaRoot),
+    // ID-135: 预览里取不到 flags 时按调试包处理，免得 @Preview 少一行。
+    debuggable = runCatching {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }.getOrDefault(true),
 )
 
 /** Media rows read the already-loaded snapshot so previews never touch Environment. */
 private fun SettingsItem.stateValue(state: SettingsState): Any? = when (key) {
     "media_enabled" -> state.media.enabled
     "favorite_enabled" -> state.media.favoriteEnabled
+    "game_launch_enabled" -> state.media.gameLaunchEnabled
     "cover_seconds" -> state.media.coverSeconds
     "start_delay_seconds" -> state.media.startDelaySeconds
     "cover_fade_ms" -> state.media.coverFadeMs
@@ -191,21 +200,27 @@ private fun SectionCard(
 ) {
     val context = LocalContext.current
     val colors = LocalDongDongColors.current
-    SettingCard(
-        title = if (section.titleRes != 0) stringResource(section.titleRes) else null,
-        titleIconRes = if (section.titleIconRes != 0) section.titleIconRes else null,
-        // 1.9.8 找回「?」提示：整卡一段总说明的（播放内容、四角），问号放卡头右侧；
-        // 行级说明走下面的 SettingsItem.helpRes，挂在行标题尾，不抢开关的位置。
-        titleEnd = if (section.helpRes != 0) {
+    // ID-136: 系统集成的服务状态挪到卡头右侧，与标题同行；其余卡的问号提示照旧在 helpRes 上。
+    val titleEndSlot: (@Composable () -> Unit)? = when {
+        section.id == "advancedService" -> {
+            { ServiceStatusBadge() }
+        }
+        section.helpRes != 0 -> {
             {
                 HelpMark(
                     title = stringResource(section.titleRes),
                     body = stringResource(section.helpRes),
                 )
             }
-        } else {
-            null
-        },
+        }
+        else -> null
+    }
+    SettingCard(
+        title = if (section.titleRes != 0) stringResource(section.titleRes) else null,
+        titleIconRes = if (section.titleIconRes != 0) section.titleIconRes else null,
+        // 1.9.8 找回「?」提示：整卡一段总说明的（播放内容、四角），问号放卡头右侧；
+        // 行级说明走下面的 SettingsItem.helpRes，挂在行标题尾，不抢开关的位置。
+        titleEnd = titleEndSlot,
     ) {
         val groups = section.groups
         var groupIndex = 0
@@ -605,18 +620,41 @@ private fun HapticTiers(
     }
 }
 
+/** ID-136: 卡头右侧的服务状态胶囊；回到设置页（ON_RESUME）时重新读取。 */
+@Composable
+private fun ServiceStatusBadge() {
+    val context = LocalContext.current
+    val colors = LocalDongDongColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var tick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) tick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val enabled = remember(tick) { isAccessibilityServiceEnabled(context) }
+    Text(
+        text = stringResource(
+            if (enabled) R.string.service_enabled else R.string.service_disabled,
+        ),
+        fontSize = st(11f),
+        fontWeight = FontWeight.Bold,
+        color = if (enabled) colors.statusOnText else colors.statusOffText,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (enabled) colors.statusOnBg else colors.warnSurface)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
 @SuppressLint("BatteryLife")
 @Composable
 private fun ServiceButtons(context: Context) {
     val enabled = isAccessibilityServiceEnabled(context)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = stringResource(
-                if (enabled) R.string.service_enabled else R.string.service_disabled,
-            ),
-            fontSize = st(12f),
-            color = LocalDongDongColors.current.muted,
-        )
         // 1.9.8（高级页重构）：三行原来是 32dp 的纯文字链，夹在一堆开关行里看着像裸露的蓝色超链接，
         // 焦点框也只框住文字本身。改成整行条目（ActionRow）：整行可点、整行可聚焦、右端带 ›。
         ActionRow(
@@ -659,7 +697,7 @@ private fun AboutBlock(context: Context) {
     val version = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "1.9.9"
+        }.getOrNull() ?: "2.0.0"
     }
     Text(
         text = stringResource(R.string.about_version, version),

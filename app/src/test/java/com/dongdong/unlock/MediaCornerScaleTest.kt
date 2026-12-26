@@ -3,15 +3,49 @@ package com.dongdong.unlock
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 1.7.5 (004): the three props scale 70–130 % and a bad pref must never leave them invisible. */
+/** 2026-12-26 WO-01（ID-129/131/132/133/134/121）：预设值与滑杆边界的契约。 */
 class MediaCornerScaleTest {
     @Test
     fun clampKeepsTheSliderBounds() {
-        assertEquals(70, MediaScreensaverSettingsStore.clampCornerScale(0))
-        assertEquals(70, MediaScreensaverSettingsStore.clampCornerScale(69))
+        assertEquals(50, MediaScreensaverSettingsStore.clampCornerScale(0))
+        assertEquals(50, MediaScreensaverSettingsStore.clampCornerScale(49))
+        assertEquals(50, MediaScreensaverSettingsStore.clampCornerScale(50))
         assertEquals(100, MediaScreensaverSettingsStore.clampCornerScale(100))
-        assertEquals(130, MediaScreensaverSettingsStore.clampCornerScale(130))
-        assertEquals(130, MediaScreensaverSettingsStore.clampCornerScale(999))
+        assertEquals(200, MediaScreensaverSettingsStore.clampCornerScale(200))
+        assertEquals(200, MediaScreensaverSettingsStore.clampCornerScale(999))
+    }
+
+    @Test
+    fun sliderBoundsAreFiftyToTwoHundred() {
+        assertEquals(50, MediaScreensaverSettingsStore.MIN_CORNER_SCALE_PERCENT)
+        assertEquals(200, MediaScreensaverSettingsStore.MAX_CORNER_SCALE_PERCENT)
+        assertEquals(100, MediaScreensaverSettingsStore.DEFAULT_CORNER_SCALE_PERCENT)
+    }
+
+    @Test
+    fun presetDefaultsFollowThe20261226Request() {
+        assertEquals(MediaPlaybackMode.VIDEOS, MediaScreensaverSettingsStore.DEFAULT_PLAYBACK_MODE)
+        assertEquals(5, MediaScreensaverSettingsStore.DEFAULT_COVER_SECONDS)
+        assertEquals(5, MediaScreensaverSettingsStore.DEFAULT_START_DELAY_SECONDS)
+        assertEquals(true, MediaScreensaverSettingsStore.DEFAULT_BLUR_BACKGROUND)
+        assertEquals(false, MediaScreensaverSettingsStore.DEFAULT_SHOW_BOTTOM_LEFT_ART)
+        assertEquals(false, MediaScreensaverSettingsStore.DEFAULT_SHOW_BOTTOM_RIGHT_ART)
+        assertEquals(RevealPace.STANDARD, LockBehaviorSettings.DEFAULT_REVEAL_PACE)
+    }
+
+    @Test
+    fun defaultCornersKeepOnlyTheTopRow() {
+        fun fallback(corner: MediaCorner): MediaCornerItem = defaultCornerItem(
+            corner,
+            showGameInfo = MediaScreensaverSettingsStore.DEFAULT_SHOW_GAME_INFO,
+            showLogo = MediaScreensaverSettingsStore.DEFAULT_SHOW_LOGO,
+            showBox3d = MediaScreensaverSettingsStore.DEFAULT_SHOW_BOTTOM_LEFT_ART,
+            showCart = MediaScreensaverSettingsStore.DEFAULT_SHOW_BOTTOM_RIGHT_ART,
+        )
+        assertEquals(MediaCornerItem.INFO, fallback(MediaCorner.TOP_LEFT))
+        assertEquals(MediaCornerItem.LOGO, fallback(MediaCorner.TOP_RIGHT))
+        assertEquals(MediaCornerItem.NONE, fallback(MediaCorner.BOTTOM_LEFT))
+        assertEquals(MediaCornerItem.NONE, fallback(MediaCorner.BOTTOM_RIGHT))
     }
 
     @Test

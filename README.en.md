@@ -38,15 +38,15 @@ This is not a password lock. It doesn't encrypt data and can't replace a PIN or 
 
 ## Install
 
-Download the latest `DongDongUnlock-<version>.apk` from [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) — currently 1.9.9. Allow "install unknown apps" when your browser or file manager asks.
+Download the latest `DongDongUnlock-<version>.apk` from [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) — currently 2.0.0. Allow "install unknown apps" when your browser or file manager asks.
 
 Or with adb:
 
 ```sh
-adb install DongDongUnlock-1.9.9.apk
+adb install DongDongUnlock-2.0.0.apk
 ```
 
-The APK doesn't include any cover or video assets; those come from your own media library.
+Upgrading from 1.9.9 or another official release can be done in place (same release signing key) and keeps your settings; older test builds or differently signed builds must be uninstalled first. The APK doesn't include any cover or video assets; those come from your own media library.
 
 ## First run
 
@@ -66,9 +66,9 @@ To run the guide again: "Advanced → Gamepad → Run the first-start guide agai
 Four tabs. The gamepad works here too: A confirms, B goes back, L1/R1 switch tabs, L2/R2 move between cards.
 
 - **Lock**: preview, background color or image, time and battery display, 24-hour clock, idle screen-off timeout, icon and text size/color/opacity, unlock dot shape and color.
-- **Media**: media carousel toggle, ES-DE and TianmaG folders, scan, platform filter, play images or videos, corner items, dwell time, delay, fade in/out, keep screen on, auto screen-off, blurred background, video aspect ratio, volume, quiet hours.
+- **Media**: media carousel toggle, ES-DE and TianmaG folders, scan, scan at startup, platform filter, play images or videos, favourite button, corner items, dwell time, delay, fade in/out, keep screen on, auto screen-off, blurred background, video aspect ratio, volume, quiet hours.
 - **Behavior**: transition animation on/off and speed (standard/slow), tiered button vibration.
-- **Advanced**: theme, language, shortcuts to accessibility / background running / system lock settings, diagnostic log, easter egg toggle, auto scan on launch, backup and restore, gamepad button detection and A/B swap, rerun guide, about and privacy.
+- **Advanced**: theme, language, shortcuts to accessibility / background running / system lock settings, diagnostic log, backup & diagnostics, experimental (triple START game launch — experimental), gamepad button detection and A/B swap, rerun guide, about and privacy.
 
 ## Media carousel
 
@@ -76,7 +76,21 @@ Reads the ES-DE or TianmaG media library on the device and randomly plays covers
 
 - Default folders: `Internal storage/ES-DE/downloaded_media` and `Internal storage/Roms` (TianmaG arcade games live under `Roms/Arcade/<group>/media`).
 - Pick the folder on the Media tab and scan once, then turn the carousel on. You can use only one library, or filter by platform.
+- When ES-DE's `gamelist.xml` provides a Chinese game title, it is preferred for display.
 - Media assets belong to their respective rights holders. This project doesn't bundle or distribute them.
+
+## Game launch (experimental)
+
+A new **experimental / test** feature in 2.0.0, off by default. Turn it on under "Advanced → Experimental → Triple START launches game".
+
+- It only tries to launch a game when the lock screen carousel is **showing a launchable game frame** and the button used for this triple press is **START** (currently aimed at GBA frames indexed through ES-DE, launched via RetroArch).
+- Other buttons still unlock to the desktop as usual; pressing START on a non-launchable frame just unlocks normally.
+- A failed launch never blocks unlocking or the lock screen; the app shows a hint and returns to the desktop/lock screen.
+- Verification is limited: treat it as an experimental preview. It is not guaranteed to work on every device or game; reports about devices and games are welcome via GitHub Issues.
+
+## Backup & diagnostics
+
+"Advanced → Backup & diagnostics" can export or restore a zip backup. Besides appearance, behavior and media settings, backups from 2.0.0 also include first-start guide completion, gamepad button mapping, language, theme, the diagnostic log switch and media favourites. Importing an older backup leaves any missing fields unchanged. Backup files stay where you save them and are never uploaded.
 
 ## Easter egg
 
@@ -102,7 +116,7 @@ Not noticeably. It only handles a little logic on screen-on, screen-off, button,
 
 **Does it connect to the network or upload data?**
 
-No. The app doesn't request network permission. Settings, appearance and the media index stay on the device. To move to a new device or reset, export a backup from "Advanced → Backup & restore".
+No. The app doesn't request network permission. Settings, appearance and the media index stay on the device. To move to a new device or reset, export a backup from "Advanced → Backup & diagnostics".
 
 **How do I get back to normal operation if something goes wrong?**
 

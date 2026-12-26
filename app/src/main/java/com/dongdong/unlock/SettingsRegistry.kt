@@ -16,6 +16,8 @@ internal data class SettingsState(
     val appearance: LockAppearance,
     val behavior: LockBehavior,
     val media: MediaScreensaverSettings,
+    /** ID-135: 调试包（FLAG_DEBUGGABLE）才显示彩蛋开关；正式版/非调试测试包隐藏。 */
+    val debuggable: Boolean = true,
 )
 
 internal data class SettingsItem(
@@ -1077,11 +1079,27 @@ internal object SettingsRegistry {
                     id = "experimental",
                     titleRes = 0,
                     items = listOf(
+                        // ID-135：三击 START 启动游戏还在打磨，从媒体页移到实验性分组；预设仍在
+                        // media prefs，resetGroup 保持 "media" 让「恢复默认媒体」照旧能重置它。
+                        switchItem(
+                            key = "game_launch_enabled",
+                            titleRes = R.string.game_launch_enabled_title,
+                            summaryRes = R.string.game_launch_enabled_summary,
+                            helpRes = R.string.game_launch_enabled_help,
+                            resetGroup = "media",
+                            read = { MediaScreensaverSettingsStore.load(it).gameLaunchEnabled },
+                            write = { context, enabled ->
+                                MediaScreensaverSettingsStore.setGameLaunchEnabled(context, enabled)
+                            },
+                        ),
+                        // ID-135：彩蛋开关只在调试包显示；正式版/非调试测试包隐藏该行，
+                        // 已存 prefs 与三指长按行为本身都不变。
                         switchItem(
                             key = CelebrationSettings.KEY_ENABLED,
                             titleRes = R.string.celebration_enabled_title,
                             summaryRes = R.string.celebration_enabled_summary,
                             resetGroup = "advanced",
+                            visibleWhen = { it.debuggable },
                             read = { context -> CelebrationSettings.isEnabled(context) },
                             write = { context, value ->
                                 CelebrationSettings.setEnabled(context, value)

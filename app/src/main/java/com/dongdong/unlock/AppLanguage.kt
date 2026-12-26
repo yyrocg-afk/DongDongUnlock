@@ -31,6 +31,27 @@ internal object AppLanguage {
             else -> SYSTEM
         }
 
+    /** 2.0.0 (ID-139): the stored value for backups ("system" / "zh" / "en"). */
+    fun stored(context: Context): String =
+        when (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)) {
+            "zh" -> "zh"
+            "en" -> "en"
+            else -> "system"
+        }
+
+    /** 2.0.0 (ID-139): writes a backup's language value; anything unknown falls back to system. */
+    fun saveStored(context: Context, stored: String) {
+        val value = when (stored) {
+            "zh" -> "zh"
+            "en" -> "en"
+            else -> "system"
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .previewSafeEdit()
+            .putString(KEY, value)
+            .apply()
+    }
+
     fun save(context: Context, mode: Int) {
         val stored = when (mode) {
             ZH -> "zh"

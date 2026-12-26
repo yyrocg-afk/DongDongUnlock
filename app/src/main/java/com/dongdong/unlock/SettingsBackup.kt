@@ -16,7 +16,9 @@ internal object SettingsBackup {
     const val REQUEST_OPEN = 4312
     const val WARN_BACKGROUND_BYTES = 20L * 1024L * 1024L
 
-    private const val FORMAT_VERSION = 1
+    // 2.0.0 (ID-139): bumped when language/theme/input/diagnostics/favourites joined the zip.
+    // Restore never checks this number: 1.9.9 backups simply lack the new keys and keep current.
+    private const val FORMAT_VERSION = 2
     private const val ENTRY_SETTINGS = "settings.json"
     private const val ENTRY_BACKGROUND = "background"
     private const val MAX_BACKGROUND_BYTES = 64 * 1024 * 1024
@@ -91,6 +93,8 @@ internal object SettingsBackup {
         val appearance = LockAppearanceSettings.load(context)
         val behavior = LockBehaviorSettings.load(context)
         val media = MediaScreensaverSettingsStore.load(context)
+        val inputState = KeyMapping.rawState(context)
+        val extras = readExtras(context)
         return JSONObject().apply {
             put("format", FORMAT_VERSION)
             put("exportedAt", System.currentTimeMillis())
@@ -166,8 +170,29 @@ internal object SettingsBackup {
                     put("logoScalePercent", media.logoScalePercent)
                     put("boxArtScalePercent", media.boxArtScalePercent)
                     put("cartArtScalePercent", media.cartArtScalePercent)
+                    // ID-007 R2: game launch toggle; older backups keep the default (on).
+                    put("gameLaunchEnabled", media.gameLaunchEnabled)
                 },
             )
+            put(
+                "input",
+                JSONObject().apply {
+                    put("onboardingDone", extras.input?.onboardingDone ?: inputState.onboardingDone)
+                    put("swapAb", extras.input?.swapAb ?: inputState.swapAb)
+                    put(
+                        "keys",
+                        JSONObject().apply {
+                            (extras.input?.keys ?: inputState.rawKeys).forEach { (role, code) ->
+                                put(role, code)
+                            }
+                        },
+                    )
+                },
+            )
+            put("language", extras.language)
+            put("theme", extras.theme)
+            put("diagnostics", JSONObject().apply { put("logEnabled", extras.diagnosticsLogEnabled) })
+            put("favorites", JSONObject().apply { put("ids", JSONArray(extras.favorites.orEmpty())) })
         }
     }
 
@@ -402,6 +427,12 @@ internal object SettingsBackup {
                     media.getInt("cartArtScalePercent"),
                 )
             }
+            if (media.has("gameLaunchEnabled")) {
+                MediaScreensaverSettingsStore.setGameLaunchEnabled(
+                    context,
+                    media.getBoolean("gameLaunchEnabled"),
+                )
+            }
             if (media.has("showCornerArt")) {
                 // 1.5.10 backups carried one switch for both props.
                 val both = media.getBoolean("showCornerArt")
@@ -439,6 +470,82 @@ internal object SettingsBackup {
                         ),
                     ),
                 )
+            }
+        }
+        val backupExtras = runCatching { parseExtras(json) }.getOrNull()
+        if (backupExtras != null) {
+            val current = readExtras(context)
+            applyExtras(context, current, SettingsBackupExtras.merge(current, backupExtras))
+        }
+    }
+
+    /** 2.0.0 (ID-139): everything the zip now carries beyond appearance/behavior/media. */
+    private fun readExtras(context: Context): BackupExtras {
+        val input = KeyMapping.rawState(context)
+        return BackupExtras(
+            input = BackupInput(input.onboardingDone, input.swapAb, input.rawKeys),
+            language = AppLanguage.stored(context),
+            theme = ThemeMode.load(context).stored,
+            diagnosticsLogEnabled = Diag.isEnabled(context),
+            favorites = MediaFavorites.all(context).sorted(),
+        )
+    }
+
+    /** Reads only well-typed values; missing or malformed fields come back null and keep current. */
+    private fun parseExtras(json: JSONObject): BackupExtras {
+        val input = json.optJSONObject("input")?.let { obj ->
+            val keys = obj.optJSONObject("keys")?.let { map ->
+                KeyMapping.roles.mapNotNull { role ->
+                    val raw = map.opt(role)
+                    if (raw is Int && raw > 0) role to raw else null
+                }.toMap()
+            }
+            BackupInput(
+                onboardingDone = obj.opt("onboardingDone") as? Boolean,
+                swapAb = obj.opt("swapAb") as? Boolean,
+                keys = keys,
+            )
+        }
+        val favorites = json.optJSONObject("favorites")?.let { obj ->
+            val array = obj.optJSONArray("ids") ?: return@let null
+            val items = (0 until array.length()).map { index -> array.opt(index) as? String }
+            if (items.any { it == null }) null else items.filterNotNull()
+        }
+        return BackupExtras(
+            input = input,
+            language = json.opt("language") as? String,
+            theme = json.opt("theme") as? String,
+            diagnosticsLogEnabled = json.optJSONObject("diagnostics")?.opt("logEnabled") as? Boolean,
+            favorites = favorites,
+        )
+    }
+
+    /** Writes only what actually changed, so a 1.9.9 backup touches none of the new prefs. */
+    private fun applyExtras(context: Context, current: BackupExtras, merged: BackupExtras) {
+        merged.input?.let { input ->
+            if (input != current.input) {
+                KeyMapping.restoreRaw(
+                    context,
+                    KeyMapping.RawState(
+                        onboardingDone = input.onboardingDone ?: false,
+                        swapAb = input.swapAb ?: false,
+                        rawKeys = input.keys.orEmpty(),
+                    ),
+                )
+            }
+        }
+        merged.language?.let { language ->
+            if (language != current.language) AppLanguage.saveStored(context, language)
+        }
+        merged.theme?.let { theme ->
+            if (theme != current.theme) ThemeMode.save(context, ThemeMode.parse(theme))
+        }
+        merged.diagnosticsLogEnabled?.let { enabled ->
+            if (enabled != current.diagnosticsLogEnabled) Diag.setEnabled(context, enabled)
+        }
+        merged.favorites?.let { favorites ->
+            if (favorites.toSet() != current.favorites.orEmpty().toSet()) {
+                MediaFavorites.replaceAll(context, favorites.toSet())
             }
         }
     }

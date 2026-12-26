@@ -274,6 +274,8 @@ internal fun MediaLibraryBlock(
                 scanning = true
                 val esdePathForScan = esdePath
                 Thread {
+                    // 2026-12-25: 手工扫描也是后台重活，降到 background 优先级，扫描期间不拖慢设置页滚动。
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                     val snapshot = File(context.filesDir, MediaClipStore.SNAPSHOT_FILE_NAME)
                     val previous = runCatching {
                         snapshot.readText().let { MediaClipStore.decode(it, media.mediaRootKey) }
@@ -313,6 +315,19 @@ internal fun MediaLibraryBlock(
                                     clips,
                                     System.currentTimeMillis(),
                                 ),
+                            )
+                        }
+                        // ID-007 R2 批 1: 手工扫描后同步重建启动索引并落盘（与服务端同一纯逻辑）。
+                        runCatching {
+                            val result = com.dongdong.unlock.RomIndexBuilder.buildAndResolve(
+                                media.rootDirectory,
+                                media.tianmaRootDirectory,
+                                hasStorageAccess = MediaStorageAccess.hasAccess(context),
+                            )
+                            com.dongdong.unlock.RomIndexStore.persist(
+                                context.filesDir,
+                                result.roots.key,
+                                result.index,
                             )
                         }
                     }
@@ -565,7 +580,6 @@ internal fun MediaCornersBlock(media: MediaScreensaverSettings, reload: () -> Un
             ) {
                 MediaCorner.entries.forEach { corner ->
                     CornerCell(
-                        slotLabel = labels.getValue(corner),
                         item = media.cornerOf(corner),
                         align = when (corner) {
                             MediaCorner.TOP_LEFT -> Alignment.TopStart
@@ -780,12 +794,12 @@ internal fun MediaCornersBlock(media: MediaScreensaverSettings, reload: () -> Un
 private const val SCREEN_ASPECT = 16f / 9f
 
 /**
- * 迷你屏幕四角的一格：角位名 + 元素图标 + 当前名称。整格可点可聚焦，焦点只叠一圈主题色
- * 描边（不叠 ripple，深色页面上按一下不会闪白）。
+ * 迷你屏幕四角的一格：元素图标 + 当前名称（ID-130：去掉「左上角」等角位小字，把空间留给
+ * 图标与名称放大）。整格可点可聚焦，焦点只叠一圈主题色描边（不叠 ripple，深色页面上按一下
+ * 不会闪白）。
  */
 @Composable
 private fun BoxScope.CornerCell(
-    slotLabel: String,
     item: MediaCornerItem,
     align: Alignment,
     onClick: () -> Unit,
@@ -807,18 +821,17 @@ private fun BoxScope.CornerCell(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        Text(slotLabel, fontSize = st(9f), color = colors.muted)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 painter = painterResource(cornerIconRes(item)),
                 contentDescription = null,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(16.dp),
                 tint = if (empty) colors.offText else colors.body,
             )
-            Spacer(Modifier.size(5.dp))
+            Spacer(Modifier.size(6.dp))
             Text(
                 text = cornerItemLabel(item),
-                fontSize = st(12f),
+                fontSize = st(14f),
                 fontWeight = FontWeight.Bold,
                 color = if (empty) colors.muted else colors.text,
                 maxLines = 1,

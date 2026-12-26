@@ -223,6 +223,78 @@ internal object MediaLibrary {
         return names
     }
 
+    /** ID-007 R2: one Pegasus `game:` entry with its raw `file:` / `files:` declarations. */
+    internal data class PegasusEntry(val name: String, val files: List<String>)
+
+    /**
+     * ID-007 R2: richer sibling of [parsePegasus] that keeps the `game:` name and every declared
+     * file path (instead of zip basename → display name). Same block rules: `game:` opens an
+     * entry, `file:` appends one line, `files:` starts an indented block; other indented blocks
+     * such as `ignore-files:` are ignored. Missing or unparseable metadata yields an empty list.
+     */
+    internal fun parsePegasusEntries(lines: Sequence<String>): List<PegasusEntry> {
+        val entries = ArrayList<PegasusEntry>()
+        var game: String? = null
+        var files = ArrayList<String>()
+        var inFiles = false
+        fun flush() {
+            val current = game
+            if (!current.isNullOrEmpty()) entries.add(PegasusEntry(current, files.toList()))
+            game = null
+            files = ArrayList()
+        }
+        lines.forEach { raw ->
+            val line = raw.trimEnd('\r')
+            if (line.isBlank()) return@forEach
+            val trimmed = line.trim()
+            if (trimmed.startsWith("#")) return@forEach
+            if (inFiles && (line.first() == ' ' || line.first() == '\t')) {
+                if (game != null && trimmed.isNotEmpty()) files.add(trimmed)
+                return@forEach
+            }
+            val colon = trimmed.indexOf(':')
+            if (colon <= 0) return@forEach
+            val key = trimmed.substring(0, colon).trim().lowercase(Locale.ROOT)
+            val value = trimmed.substring(colon + 1).trim()
+            when (key) {
+                "game" -> {
+                    flush()
+                    game = value.ifEmpty { null }
+                    inFiles = false
+                }
+                "files" -> inFiles = true
+                "file" -> {
+                    inFiles = false
+                    if (game != null && value.isNotEmpty()) files.add(value)
+                }
+                else -> inFiles = false
+            }
+        }
+        flush()
+        return entries
+    }
+
+    private val pegasusEntriesCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<PegasusEntry>>>()
+
+    /** [parsePegasusEntries] cached per file until the file's mtime changes. Empty when missing. */
+    internal fun pegasusEntries(file: File): List<PegasusEntry> {
+        val path = file.absolutePath
+        if (!file.isFile) {
+            pegasusEntriesCache.remove(path)
+            return emptyList()
+        }
+        val stamp = file.lastModified()
+        val cached = pegasusEntriesCache[path]
+        if (cached != null && cached.first == stamp) return cached.second
+        val parsed = runCatching {
+            if (file.length() > 20L * 1024L * 1024L) emptyList()
+            else file.bufferedReader().useLines { parsePegasusEntries(it) }
+        }.getOrDefault(emptyList())
+        pegasusEntriesCache[path] = stamp to parsed
+        return parsed
+    }
+
     private fun zipKey(name: String): String =
         name.substringAfterLast('/').substringBeforeLast('.').trim().lowercase(Locale.ROOT)
 
@@ -347,6 +419,12 @@ internal object MediaLibrary {
         return if (hasEsdeSystems(nested)) nested else root
     }
 
+    /** `<ES-DE 应用数据目录>/gamelists`；应用数据目录无法定位时返回 null。 */
+    private fun esdeGamelistDir(mediaRoot: File): File? {
+        val appData = EsdeRomLocator.appDataDir(mediaRoot) ?: return null
+        return File(appData, "gamelists")
+    }
+
     private fun hasEsdeSystems(root: File): Boolean =
         root.isDirectory &&
             root.listFiles()?.any { dir ->
@@ -403,10 +481,12 @@ internal object MediaLibrary {
 
     fun scan(root: File, onClip: (() -> Unit)? = null): List<MediaClip> {
         if (!root.isDirectory) return emptyList()
-        val systems = esdeRoot(root).listFiles()
+        val mediaRoot = esdeRoot(root)
+        val systems = mediaRoot.listFiles()
             ?.filter { it.isDirectory && !it.name.startsWith(".") }
             ?.sortedBy { it.name.lowercase(Locale.ROOT) }
             ?: return emptyList()
+        val gamelistDir = esdeGamelistDir(mediaRoot)
 
         val clips = ArrayList<MediaClip>()
         systems.forEach { system ->
@@ -418,6 +498,9 @@ internal object MediaLibrary {
                 }
             }
             if (picks.isEmpty()) return@forEach
+            val gamelistNames = gamelistDir
+                ?.let { EsdeGamelist.names(File(File(it, system.name), "gamelist.xml")) }
+                .orEmpty()
 
             val logos = LinkedHashMap<String, File>()
             logoSources.forEach { name ->
@@ -448,6 +531,7 @@ internal object MediaLibrary {
                         box3d = boxArt[base],
                         physical = physicalArt[base],
                         video = videos[base],
+                        displayTitle = gamelistNames[zipKey(cover.name)].orEmpty(),
                         width = size.first,
                         height = size.second,
                     ),
@@ -547,9 +631,23 @@ internal object MediaLibrary {
         // ES-DE arcade folders are romset short names too, so the same metadata applies — but only
         // from the clip's own platform: a zip name shared by two platforms must not borrow the other
         // platform's title (2026-11-18, IDEAS ID-036).
+        val gamelistDir = if (includeEsde) esdeGamelistDir(esdeRoot(root)) else null
+        val gamelistTables = HashMap<String, Map<String, String>>()
+        fun gamelistNameFor(clip: MediaClip): String? {
+            if (clip.library != LIBRARY_ESDE) return null
+            val dir = gamelistDir ?: return null
+            val table = gamelistTables.getOrPut(clip.system) {
+                EsdeGamelist.names(File(File(dir, clip.system), "gamelist.xml"))
+            }
+            return table[zipKey(clip.cover.name)]?.takeIf { it.isNotEmpty() }
+        }
         return (esde + extra).map { clip ->
-            if (clip.displayTitle.isNotEmpty()) clip
-            else nameFor(clip, names)?.let { clip.copy(displayTitle = it) } ?: clip
+            val gamelistName = gamelistNameFor(clip)
+            when {
+                gamelistName != null -> clip.copy(displayTitle = gamelistName)
+                clip.displayTitle.isNotEmpty() -> clip
+                else -> nameFor(clip, names)?.let { clip.copy(displayTitle = it) } ?: clip
+            }
         }
     }
 

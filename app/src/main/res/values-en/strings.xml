@@ -45,7 +45,7 @@
     <string name="backup_restore_done_with_image">Settings and background image restored</string>
     <string name="backup_restore_error">This backup file cannot be read</string>
     <string name="backup_restore_confirm_title">Restore from backup?</string>
-    <string name="backup_restore_confirm_message">Your current colors, unlock behavior, and media screen saver settings will be replaced by the backup.</string>
+    <string name="backup_restore_confirm_message">Your current colors, unlock behavior, media screen saver settings, language and theme, button mapping and onboarding status, diagnostic log switch, and media favorites will be replaced by the backup. The button mapping comes from the device that exported the backup; if the buttons feel wrong after restoring on another device, rerun onboarding.</string>
     <string name="backup_restore_action">Restore</string>
     <string name="icon_style_title">Center Icon</string>
     <string name="text_style_title">Center and Status Text</string>
@@ -260,6 +260,14 @@
     <!-- 1.8.9 (083) -->
     <string name="favorite_enabled_title">Favourite button</string>
     <string name="favorite_enabled_summary">Shows a heart at the end of the game-info line; tap it to favourite the game.</string>
+    <!-- ID-007 / ID-019 game launch -->
+    <string name="game_launch_enabled_title">Triple START launches game</string>
+    <string name="game_launch_enabled_summary">On a launchable GBA frame, triple START launches the game; other keys still unlock to the desktop.</string>
+    <string name="game_launch_enabled_help">First release supports GBA only (ES-DE and Tianma GBA libraries) to RetroArch, with exact mapping and RetroArch installed. When no matching ROM is found it only shows a notice and never starts another game. Turn off to make triple START unlock as before.</string>
+    <string name="game_start_rom_missing">No matching ROM found</string>
+    <string name="game_start_emulator_missing">No emulator available</string>
+    <string name="game_start_failed">Launch failed</string>
+    <string name="game_start_hint">Press START to launch</string>
     <string name="log_enabled_title">Diagnostic log</string>
     <string name="log_enabled_summary">Records diagnostic log lines while on</string>
     <string name="celebration_enabled_title">Easter egg</string>
@@ -315,7 +323,7 @@
     <string name="help_dismiss">Got it</string>
     <string name="help_scale_cart_body" formatted="false">Size of the corner cartridge image. 100% is the default; applies on the next lock screen. Affects the cartridge only.</string>
     <string name="help_scale_box_body" formatted="false">Size of the corner 3D box. 100% is the default; applies on the next lock screen. Affects the box image only, not the text.</string>
-    <string name="help_scale_logo_body" formatted="false">Size of the cover logo in the corner (the game icon on the box art). 100% is the default, range 70–130%; applies on the next lock screen.</string>
+    <string name="help_scale_logo_body" formatted="false">Size of the cover logo in the corner (the game icon on the box art). 100% is the default, range 50–200%; applies on the next lock screen.</string>
     <string name="media_playback_help">Decides what the carousel plays: images or videos, which platforms take part, and whether the favourite button shows on the lock screen. Ticking no platform means all of them.</string>
     <string name="help_corners_body">Each corner shows one thing: game title, game logo, 3D box or cartridge - or nothing. Tap a corner to change it; an item can only sit in one corner, and a conflict asks whether to swap or move. The three sliders below size those graphics; applies on the next lock screen.</string>
 </resources>

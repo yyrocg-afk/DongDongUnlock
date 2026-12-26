@@ -43,6 +43,9 @@ internal object Tokens {
 }
 
 internal object UiPalette {
+    /** ID-019: 可启动帧上 ▶ 与脉冲的暖色强调（琥珀色），锁屏与设置页共用。 */
+    val GAME_LAUNCH_ACCENT: Int = 0xFFFFB74D.toInt()
+
     /** One complete palette. Kept as a data class so a test can compare light and dark key by key. */
     internal data class Palette(
         val canvas: String,
