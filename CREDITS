@@ -47,6 +47,15 @@
          与向导浮层化、四页字号统一、媒体页三卡重排、锁屏文字阴影修复、
          死代码清理、正式签名发布与多设备适配验收
 
+  2.0.1 新增 / 调整（2026-12-27）：
+         · 媒体预设默认值：视频音量默认 25%（原 0%），视频等比例播放
+           默认开启（原关闭）；仅影响未设置过该项的新装 / 清数据
+         · 高级 → 系统集成：补「后台运行（电池优化 / 自启动）」与
+           「系统锁定」的状态提示与跳转入口；新手引导第 2 步同步提示
+         · 设置页手柄焦点环外置并留间隙，不再压住行首文字、滑轨与开关边缘
+         · 公开 README / CREDITS / NOTICE 补齐开源演示素材署名与致谢
+           （Moo_ningning；游戏作者见下方「演示素材 / Demo assets」）
+
   2.0.0 新增 / 调整（2026-12-26）：
          · 启动游戏（测试性 / 实验性）：锁屏轮播停在可启动的 GBA 画面且
            三击使用 START 时尝试经 RetroArch 启动对应游戏；启动过渡垫、
@@ -64,6 +73,33 @@
 测试与素材
   ES-DE / 天马G 整合包的游戏媒体素材版权属各自权利人，
   仅用于本地功能验证，不随本项目分发。
+
+演示素材 / Demo assets
+  本项目后续的演示与功能展示（README 配图、动图及功能演示）使用以下开源自制
+  游戏画面；画面为在设备锁屏上实拍后裁剪 / 缩放 / 拼接，仅用于展示本应用功能，
+  与原作者无隶属或背书关系；游戏本体不随本项目分发。
+
+  · MORDOBOY GBA — © 2026 lipucka
+    代码 MIT License；美术 / 音乐 / 音效 CC BY 4.0
+    来源：https://codeberg.org/lipucka/MORDOBOY-GBA （v1.05）
+    素材署名：МОРДОБОЙ assets by lipucka are licensed under CC BY 4.0.
+    Source: https://codeberg.org/lipucka/MORDOBOY-GBA
+    许可：https://creativecommons.org/licenses/by/4.0/
+
+  · Super Tilt Bro. — © sgadrat
+    WTFPL v2
+    来源：https://github.com/sgadrat/super-tilt-bro （v2.6, 2026-01-31）
+    许可：http://www.wtfpl.net/txt/copying/
+
+  · Miniplanets — © 2016, 2022 Javier Degirolmo (Sik)
+    zlib License
+    来源：https://github.com/sikthehedgehog/miniplanets （REMIX REV04）
+    许可：https://opensource.org/license/zlib
+
+  · Unarmed — © Ties Stuij
+    GPLv3（音效 CC0 / CC BY 3.0 / CC BY 4.0；字体 Boxy Bold CC0）
+    来源：https://github.com/stuij/unarmed
+    许可：https://www.gnu.org/licenses/gpl-3.0.html
 
 致敬
   感谢冬冬小盆友的鼎力支持

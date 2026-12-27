@@ -1,6 +1,7 @@
 package com.dongdong.unlock.compose
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +49,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dongdong.unlock.LockAppearanceSettings
@@ -62,6 +66,9 @@ import com.dongdong.unlock.SettingsGroup
 import com.dongdong.unlock.SettingsRegistry
 import com.dongdong.unlock.SettingsSection
 import com.dongdong.unlock.SettingsState
+import com.dongdong.unlock.IntegrationHint
+import com.dongdong.unlock.IntegrationHintLevel
+import com.dongdong.unlock.SystemIntegrationStatus
 import com.dongdong.unlock.ThemeMode
 import com.dongdong.unlock.findActivity
 
@@ -200,20 +207,16 @@ private fun SectionCard(
 ) {
     val context = LocalContext.current
     val colors = LocalDongDongColors.current
-    // ID-136: 系统集成的服务状态挪到卡头右侧，与标题同行；其余卡的问号提示照旧在 helpRes 上。
-    val titleEndSlot: (@Composable () -> Unit)? = when {
-        section.id == "advancedService" -> {
-            { ServiceStatusBadge() }
+    // 卡头右侧只放问号提示（helpRes）；系统集成的服务状态已挪进第一行的行尾徽标。
+    val titleEndSlot: (@Composable () -> Unit)? = if (section.helpRes != 0) {
+        {
+            HelpMark(
+                title = stringResource(section.titleRes),
+                body = stringResource(section.helpRes),
+            )
         }
-        section.helpRes != 0 -> {
-            {
-                HelpMark(
-                    title = stringResource(section.titleRes),
-                    body = stringResource(section.helpRes),
-                )
-            }
-        }
-        else -> null
+    } else {
+        null
     }
     SettingCard(
         title = if (section.titleRes != 0) stringResource(section.titleRes) else null,
@@ -620,11 +623,10 @@ private fun HapticTiers(
     }
 }
 
-/** ID-136: 卡头右侧的服务状态胶囊；回到设置页（ON_RESUME）时重新读取。 */
+@SuppressLint("BatteryLife")
 @Composable
-private fun ServiceStatusBadge() {
-    val context = LocalContext.current
-    val colors = LocalDongDongColors.current
+private fun ServiceButtons(context: Context) {
+    // 回到设置页（ON_RESUME）时刷新服务 / 后台运行 / 系统锁屏三项状态。
     val lifecycleOwner = LocalLifecycleOwner.current
     var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(lifecycleOwner) {
@@ -634,38 +636,28 @@ private fun ServiceStatusBadge() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val enabled = remember(tick) { isAccessibilityServiceEnabled(context) }
-    Text(
-        text = stringResource(
-            if (enabled) R.string.service_enabled else R.string.service_disabled,
-        ),
-        fontSize = st(11f),
-        fontWeight = FontWeight.Bold,
-        color = if (enabled) colors.statusOnText else colors.statusOffText,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (enabled) colors.statusOnBg else colors.warnSurface)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-    )
-}
-
-@SuppressLint("BatteryLife")
-@Composable
-private fun ServiceButtons(context: Context) {
-    val enabled = isAccessibilityServiceEnabled(context)
+    val serviceEnabled = remember(tick) { isAccessibilityServiceEnabled(context) }
+    val serviceHint = SystemIntegrationStatus.serviceHint(serviceEnabled)
+    val batteryHint = remember(tick) {
+        SystemIntegrationStatus.batteryHint(isIgnoringBatteryOptimizations(context))
+    }
+    val lockHint = remember(tick) {
+        SystemIntegrationStatus.lockScreenHint(isDeviceSecure(context))
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // 1.9.8（高级页重构）：三行原来是 32dp 的纯文字链，夹在一堆开关行里看着像裸露的蓝色超链接，
-        // 焦点框也只框住文字本身。改成整行条目（ActionRow）：整行可点、整行可聚焦、右端带 ›。
-        ActionRow(
+        // 1.9.8（高级页重构）：三行是整行条目（整行可点、整行可聚焦、右端带 ›）；
+        // 每行标题右侧挂一枚同尺寸状态胶囊，服务关闭时第一行仍以主色强调。
+        ServiceActionRow(
             title = stringResource(R.string.open_accessibility_settings),
-            emphasized = !enabled,
+            hint = serviceHint,
+            emphasized = !serviceEnabled,
             onClick = {
             runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             },
         )
-        ActionRow(
+        ServiceActionRow(
             title = stringResource(R.string.compose_battery_settings),
+            hint = batteryHint,
             onClick = {
                 val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
                 if (power.isIgnoringBatteryOptimizations(context.packageName)) {
@@ -681,14 +673,110 @@ private fun ServiceButtons(context: Context) {
                 }
             },
         )
-        ActionRow(
+        ServiceActionRow(
             title = stringResource(R.string.compose_system_lock_settings),
+            hint = lockHint,
             onClick = {
                 runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
             },
         )
     }
 }
+
+/**
+ * 系统集成卡的动作行：与 [ActionRow] 同一套整行可点/焦点环/强调样式，标题右侧挂一枚
+ * 固定尺寸的状态胶囊（三行同宽同高、右缘对齐）。徽标只显示短状态，长说明不再塞进行内。
+ */
+@Composable
+private fun ServiceActionRow(
+    title: String,
+    hint: IntegrationHint,
+    emphasized: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = LocalDongDongColors.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    val background = when {
+        emphasized && focused -> colors.primary.copy(alpha = if (colors.isDark) 0.26f else 0.16f)
+        emphasized -> colors.primary.copy(alpha = if (colors.isDark) 0.16f else 0.10f)
+        focused -> colors.chip
+        else -> Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            // focusSlot 必须排在 clickable 之前，否则收不到焦点事件（同 ActionRow）。
+            .focusSlot()
+            .onFocusChanged { focused = it.isFocused }
+            .background(background)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = when {
+                    focused -> colors.primary
+                    emphasized -> colors.primary.copy(alpha = 0.45f)
+                    else -> colors.border
+                },
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            fontSize = st(13f),
+            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
+            color = if (emphasized) colors.primary else colors.text,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        ServiceStatusPill(hint)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = "›", fontSize = st(16f), color = colors.muted)
+    }
+}
+
+/** 三行状态徽标固定同宽（能容下中英文最长文案），三行右缘因此对齐。 */
+private val ServiceStatusPillWidth = 112.dp
+
+@Composable
+private fun ServiceStatusPill(hint: IntegrationHint) {
+    val colors = LocalDongDongColors.current
+    val (bg, fg) = when (hint.level) {
+        IntegrationHintLevel.OK -> colors.statusOnBg to colors.statusOnText
+        IntegrationHintLevel.WARN -> colors.warnSurface to colors.statusOffText
+        IntegrationHintLevel.NEUTRAL -> colors.chip to colors.muted
+    }
+    Text(
+        text = stringResource(hint.messageRes),
+        fontSize = st(11f),
+        fontWeight = FontWeight.Bold,
+        color = fg,
+        maxLines = 1,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .width(ServiceStatusPillWidth)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
+}
+
+/** 后台运行白名单读数；拿不到（含 @Preview / 系统服务异常）返回 null，展示中性提示。 */
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean? = runCatching {
+    val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    power?.isIgnoringBatteryOptimizations(context.packageName)
+}.getOrNull()
+
+/** 系统是否设了安全锁屏（PIN / 图案 / 密码 / 生物识别）；拿不到返回 null，不猜状态。 */
+private fun isDeviceSecure(context: Context): Boolean? = runCatching {
+    val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    keyguard?.isDeviceSecure()
+}.getOrNull()
 
 @Composable
 private fun AboutBlock(context: Context) {
@@ -697,7 +785,7 @@ private fun AboutBlock(context: Context) {
     val version = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "2.0.0"
+        }.getOrNull() ?: "2.0.1"
     }
     Text(
         text = stringResource(R.string.about_version, version),

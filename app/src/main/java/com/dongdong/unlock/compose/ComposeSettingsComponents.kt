@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
@@ -96,6 +97,30 @@ import kotlin.math.roundToInt
 
 private val RowShape = RoundedCornerShape(12.dp)
 private val CardShape = RoundedCornerShape(16.dp)
+
+/**
+ * ID-126：整行设置项的焦点环画在行外侧并留 [gap] 间隙，不占用布局、也不贴住/压到
+ * 行首文字与尾部控件；未聚焦不画。必须在 `.clip(...)` 之前使用，环才不会被裁掉。
+ */
+private fun Modifier.focusRingOutside(
+    focused: Boolean,
+    color: Color,
+    cornerRadius: Dp,
+    gap: Dp = 1.5.dp,
+    stroke: Dp = 2.dp,
+): Modifier = drawWithContent {
+    drawContent()
+    if (!focused) return@drawWithContent
+    val strokePx = stroke.toPx()
+    val expand = gap.toPx() + strokePx / 2f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(-expand, -expand),
+        size = Size(size.width + expand * 2f, size.height + expand * 2f),
+        cornerRadius = CornerRadius(cornerRadius.toPx() + expand, cornerRadius.toPx() + expand),
+        style = Stroke(width = strokePx),
+    )
+}
 
 @Composable
 internal fun SettingCard(
@@ -249,15 +274,12 @@ internal fun SwitchRow(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RowShape)
             .focusSlot()
             .onFocusChanged { focused = it.isFocused }
+            // ID-126：焦点环外置留间隙，行首文字与开关不再被描边压住。
+            .focusRingOutside(focused = focused, color = colors.primary, cornerRadius = 12.dp)
+            .clip(RowShape)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .border(
-                width = 2.dp,
-                color = if (focused) colors.primary else Color.Transparent,
-                shape = RowShape,
-            )
             // 1.9.8 spacing pass: rows used to carry a 10dp horizontal inset while the segmented
             // controls and group labels sat flush at the card's 16dp padding, so the left edge of a
             // card zig-zagged by 10dp from one row to the next. The tap target is unaffected (the
@@ -360,14 +382,16 @@ internal fun SliderRow(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RowShape)
             .focusSlot()
             .onFocusChanged { focused = it.isFocused }
-            .border(
-                width = if (editing) 3.dp else 2.dp,
-                color = if (focused) colors.primary else Color.Transparent,
-                shape = RowShape,
+            // ID-126：焦点环外置留间隙，不再贴住行首标题与滑轨两端；调节态仍加粗到 3dp。
+            .focusRingOutside(
+                focused = focused,
+                color = colors.primary,
+                cornerRadius = 12.dp,
+                stroke = if (editing) 3.dp else 2.dp,
             )
+            .clip(RowShape)
             .padding(horizontal = 0.dp, vertical = if (dense) 2.dp else 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

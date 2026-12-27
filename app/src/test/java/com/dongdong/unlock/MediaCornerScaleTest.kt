@@ -31,6 +31,8 @@ class MediaCornerScaleTest {
         assertEquals(false, MediaScreensaverSettingsStore.DEFAULT_SHOW_BOTTOM_LEFT_ART)
         assertEquals(false, MediaScreensaverSettingsStore.DEFAULT_SHOW_BOTTOM_RIGHT_ART)
         assertEquals(RevealPace.STANDARD, LockBehaviorSettings.DEFAULT_REVEAL_PACE)
+        assertEquals(25, MediaScreensaverSettingsStore.DEFAULT_VOLUME_PERCENT)
+        assertEquals(true, MediaScreensaverSettingsStore.DEFAULT_FIT_VIDEO)
     }
 
     @Test

@@ -5,7 +5,7 @@
     <string name="accessibility_description">Listens only for screen state and physical controller input, then uses a full-screen overlay to prevent accidental input. It does not read content from other apps.</string>
     <string name="lock_prompt">Press the same button 3 times</string>
     <string name="swipe_prompt">or swipe to unlock</string>
-    <string name="open_accessibility_settings">Open Accessibility Settings</string>
+    <string name="open_accessibility_settings">Accessibility settings</string>
     <string name="appearance_title">Lock Screen Appearance</string>
     <string name="appearance_summary">Customize the lock screen background, icon, and text look.</string>
     <string name="choose_background_image">Choose Background Image</string>
@@ -176,7 +176,7 @@
     <string name="onboarding_service_button">Open accessibility settings</string>
     <string name="onboarding_storage_title">2. Allow media folders and background running</string>
     <string name="onboarding_storage_body">The carousel reads two libraries: ES-DE and TianmaG. Grant asks Android for all-files access — allow it; this step only grants access, the folders come next.</string>
-    <string name="onboarding_storage_bg">Also allow background running in Advanced → Service status → Battery settings, or Android may stop the service and pad unlock stops working.</string>
+    <string name="onboarding_storage_bg">Tip: in Advanced → System integration, allow background running and set Screen lock to None; otherwise the service may be stopped or the system lock screen may cover the unlock screen.</string>
     <string name="onboarding_storage_on">Granted.</string>
     <string name="onboarding_storage_off">Not granted yet.</string>
     <string name="onboarding_storage_button">Grant access</string>
@@ -305,6 +305,14 @@
     <string name="compose_battery_settings">Battery optimization</string>
     <string name="compose_battery_allowed">Background running is allowed</string>
     <string name="compose_system_lock_settings">System lock settings</string>
+    <string name="system_integration_service_on">Service enabled</string>
+    <string name="system_integration_service_off">Service disabled</string>
+    <string name="system_integration_battery_on">Background allowed</string>
+    <string name="system_integration_battery_off">Not allowed</string>
+    <string name="system_integration_battery_unknown">Unknown</string>
+    <string name="system_integration_lock_secure">Secure lock on</string>
+    <string name="system_integration_lock_none">No secure lock</string>
+    <string name="system_integration_lock_unknown">Unknown</string>
     <string name="compose_about_privacy_body">Local-first: lock screen and media stay on this device. No uploads.</string>
     <string name="compose_fallback_corners">Cover corners and scale</string>
     <string name="compose_fallback_quiet">Quiet hours</string>

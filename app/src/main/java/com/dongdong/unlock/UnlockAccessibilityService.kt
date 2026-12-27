@@ -2075,7 +2075,11 @@ class UnlockAccessibilityService : AccessibilityService() {
         ) {
             KonamiGate.Action.START_MATCH,
             KonamiGate.Action.PROGRESS,
-            -> return
+            -> {
+                // ID-185: 匹配期每进一键给一次轻震；第 1、2 下 ↑ 已走三击震动。
+                playKonamiMatchHaptic()
+                return
+            }
 
             KonamiGate.Action.TRIGGER -> {
                 if (CelebrationSettings.isEnabled(this)) {
@@ -2180,6 +2184,13 @@ class UnlockAccessibilityService : AccessibilityService() {
                 " src=" + (if (hapticTiersEnabled) "custom" else "flat") +
                 " dots=" + pressCounter.count,
         )
+        vibrateOnce(ms)
+    }
+
+    /** ID-185: Konami 匹配期（第 3–10 键）轻震，时长取「轻」档；不改三击分档。 */
+    private fun playKonamiMatchHaptic() {
+        val ms = LockBehaviorSettings.HAPTIC_MS_LIGHT
+        Diag.i(TAG, "haptic| konami match ms=" + ms)
         vibrateOnce(ms)
     }
 

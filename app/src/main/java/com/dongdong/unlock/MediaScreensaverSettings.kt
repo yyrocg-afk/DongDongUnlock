@@ -209,7 +209,8 @@ internal object MediaScreensaverSettingsStore {
     const val DEFAULT_SHOW_LOGO = true
     const val MIN_VOLUME_PERCENT = 0
     const val MAX_VOLUME_PERCENT = 100
-    const val DEFAULT_VOLUME_PERCENT = 0
+    // 2026-12-26（2.0.1）：视频音量预设 0% → 25%。
+    const val DEFAULT_VOLUME_PERCENT = 25
     // 1.7.1 (010): minute-of-day window bounds and defaults (22:00–08:00, off by default).
     const val MIN_QUIET_MINUTES = 0
     const val MAX_QUIET_MINUTES = 24 * 60 - 1
@@ -219,7 +220,8 @@ internal object MediaScreensaverSettingsStore {
     const val DEFAULT_HEADPHONES_SKIP_QUIET = true
     @JvmStatic
     val DEFAULT_PLAYBACK_MODE: MediaPlaybackMode = MediaPlaybackMode.VIDEOS
-    const val DEFAULT_FIT_VIDEO = false
+    // 2026-12-26（2.0.1）：视频等比例播放预设改为开启（按原始比例留黑边）。
+    const val DEFAULT_FIT_VIDEO = true
     // 2026-12-26（ID-131）：四角预设只保留左上游戏名称、右上游戏 Logo；左下、右下默认不显示。
     const val DEFAULT_SHOW_BOTTOM_LEFT_ART = false
     const val DEFAULT_SHOW_BOTTOM_RIGHT_ART = false

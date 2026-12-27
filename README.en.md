@@ -38,15 +38,15 @@ This is not a password lock. It doesn't encrypt data and can't replace a PIN or 
 
 ## Install
 
-Download the latest `DongDongUnlock-<version>.apk` from [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) — currently 2.0.0. Allow "install unknown apps" when your browser or file manager asks.
+Download the latest `DongDongUnlock-<version>.apk` from [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) — currently 2.0.1. Allow "install unknown apps" when your browser or file manager asks.
 
 Or with adb:
 
 ```sh
-adb install DongDongUnlock-2.0.0.apk
+adb install DongDongUnlock-2.0.1.apk
 ```
 
-Upgrading from 1.9.9 or another official release can be done in place (same release signing key) and keeps your settings; older test builds or differently signed builds must be uninstalled first. The APK doesn't include any cover or video assets; those come from your own media library.
+Upgrading from 2.0.0 / 1.9.9 or another official release can be done in place (same release signing key) and keeps your settings; older test builds or differently signed builds must be uninstalled first. The APK doesn't include any cover or video assets; those come from your own media library.
 
 ## First run
 
@@ -78,6 +78,18 @@ Reads the ES-DE or TianmaG media library on the device and randomly plays covers
 - Pick the folder on the Media tab and scan once, then turn the carousel on. You can use only one library, or filter by platform.
 - When ES-DE's `gamelist.xml` provides a Chinese game title, it is preferred for display.
 - Media assets belong to their respective rights holders. This project doesn't bundle or distribute them.
+- Future README images and feature demos use open-source homebrew game footage (see [Demo assets](#demo-assets)); it is not bundled with the APK.
+
+## Demo assets
+
+Future demo and feature showcase material in this project (README images, animated previews and feature demos) uses the following open-source homebrew games. Footage is captured on the device lock screen and then cropped, scaled or assembled, solely to demonstrate this app's features, with no affiliation or endorsement by the original authors. The games themselves are not distributed with this project:
+
+- **MORDOBOY GBA** (GBA, arcade fighter) — © 2026 lipucka; code MIT License, art / music / sound CC BY 4.0; [Codeberg](https://codeberg.org/lipucka/MORDOBOY-GBA) (v1.05)
+- **Super Tilt Bro.** (NES, platform fighter) — © sgadrat; WTFPL v2; [GitHub](https://github.com/sgadrat/super-tilt-bro) (v2.6)
+- **Miniplanets** (Genesis / Mega Drive, 3D mini-planet platformer) — © 2016, 2022 Javier Degirolmo (Sik); zlib License; [GitHub](https://github.com/sikthehedgehog/miniplanets) (REMIX REV04)
+- **Unarmed** (SNES stand-in, multiplayer arena shooter) — © Ties Stuij; GPLv3; [GitHub](https://github.com/stuij/unarmed)
+
+See [CREDITS](CREDITS) for full attribution and license details.
 
 ## Game launch (experimental)
 
@@ -150,8 +162,11 @@ Then run `./gradlew assembleRelease`.
 
 Thanks to Moo_ningning for their support.
 
+Thanks to the authors of the open-source homebrew games MORDOBOY GBA, Super Tilt Bro., Miniplanets and Unarmed.
+
 ## License and third-party
 
 - This project is a derivative work of [TriplePressUnlock by jarman (ikanam)](https://github.com/ikanam/TriplePressUnlock); the core implementation comes from the original author. The upstream project had no LICENSE file when it was published, so this project is distributed with attribution and source credit. See [CREDITS](CREDITS) and [NOTICE](NOTICE).
 - Runtime dependencies: AndroidX Media3 (`androidx.media3:media3-exoplayer`, Apache License 2.0), Jetpack Compose and other AndroidX components. Everything else is Android framework API.
 - Game covers, videos and other media assets belong to their respective rights holders. This project doesn't bundle them; please provide your own legit ES-DE / TianmaG media library.
+- Attribution and licenses for the open-source homebrew game assets used in future README images and feature demos are listed in [CREDITS](CREDITS).

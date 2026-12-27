@@ -177,7 +177,7 @@
     <string name="onboarding_service_button">打开无障碍设置</string>
     <string name="onboarding_storage_title">② 允许读取媒体目录与后台运行</string>
     <string name="onboarding_storage_body">媒体轮播会读取两个库：ES-DE 和天马G。点「去授权」后系统会要求「所有文件访问」——允许即可；这一步只授权，不选目录。</string>
-    <string name="onboarding_storage_bg">顺手建议在「高级 → 服务状态 → 后台运行设置」里允许后台运行，否则服务可能被系统清掉，按键解锁会失效。</string>
+    <string name="onboarding_storage_bg">顺手建议：到「高级 → 系统集成」允许后台运行，并把系统锁屏的屏幕锁定设为「无」，否则服务可能被清掉或系统锁屏盖住解锁画面。</string>
     <string name="onboarding_storage_on">已授权。</string>
     <string name="onboarding_storage_off">尚未授权。</string>
     <string name="onboarding_storage_button">去授权</string>
@@ -306,6 +306,14 @@
     <string name="compose_battery_settings">后台运行设置</string>
     <string name="compose_battery_allowed">已允许后台运行</string>
     <string name="compose_system_lock_settings">系统锁屏设置</string>
+    <string name="system_integration_service_on">服务已开启</string>
+    <string name="system_integration_service_off">服务未开启</string>
+    <string name="system_integration_battery_on">已允许后台运行</string>
+    <string name="system_integration_battery_off">未允许后台运行</string>
+    <string name="system_integration_battery_unknown">无法确认</string>
+    <string name="system_integration_lock_secure">已设安全锁屏</string>
+    <string name="system_integration_lock_none">未设安全锁屏</string>
+    <string name="system_integration_lock_unknown">无法确认</string>
     <string name="compose_about_privacy_body">本地优先，不上传数据；锁屏与媒体只在本机处理。</string>
     <string name="compose_fallback_corners">封面圆角与缩放</string>
     <string name="compose_fallback_quiet">静音时段</string>
