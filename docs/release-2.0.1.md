@@ -82,4 +82,8 @@
 ## 七、GitHub 公开库同步记录
 
 - 公开库：`yyrocg-afk/DongDongUnlock`（独立源码快照树，非本仓库历史）
-- 待推送后回填：公开 `main` 提交、tag `v2.0.1`、Release URL 与资产。
+- 公开库 `main` 提交：`816aef1524ce53b96cb21d35ad9be21878f7e5ef`（在 `332cb46` 之上，`release: 2.0.1 / 20001`，16 文件 +473/−70；同步 2.0.1 源码、3 语文案、测试、README 中英、CREDITS、NOTICE 与本文档）
+- tag：`v2.0.1` → `816aef1524ce53b96cb21d35ad9be21878f7e5ef`
+- Release：`v2.0.1` —— https://github.com/yyrocg-afk/DongDongUnlock/releases/tag/v2.0.1 （已发布，非 draft、非 prerelease、Latest，2026-12-27 12:33 北京时间，标题「咚咚解锁 2.0.1」，body 为 `公开发布\发布说明-2.0.1.md`）
+- 资产：`DongDongUnlock-2.0.1.apk`（10,547,838 B，GitHub 摘要 `sha256:47014869cd40b1175aff4ebd4efd77392976ab06f5565c920e7462f129409c9c`）、`DongDongUnlock-2.0.1.apk.sha256`（91 B）；两者 `state=uploaded`。
+- 旧 Release `v2.0.0`（tag `94f7dbc…`）与 `v1.9.9`（tag `4460672…`）未改动；公开库历史未 force 改写。
