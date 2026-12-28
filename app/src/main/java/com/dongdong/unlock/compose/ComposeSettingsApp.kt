@@ -120,6 +120,9 @@ internal fun ComposeSettingsApp(
     previewMediaEnabled: Boolean = false,
     onAppearanceReload: () -> Unit = {},
     onCustomBackgroundColor: (Int) -> Unit = onBackgroundColor,
+    // debug-only 深链（ID-198）：非调试包入口不会解析 intent，这里永远是默认值（零开销）。
+    debugGoto: DebugDeepLink.Goto? = null,
+    debugGotoSerial: Int = 0,
 ) {
     val colors = LocalDongDongColors.current
     // 1.9.8: 1.9.8 之前这里是 remember(initialTab)，所以只要 Activity 重建一次（换语言、换主题都会
@@ -127,6 +130,16 @@ internal fun ComposeSettingsApp(
     // rememberSaveable 后重建会接住原来的 Tab（SettingsTab 是 enum，Bundle 直接存），
     // 各页滚动位置再由下面的 SaveableStateProvider 恢复，页面停在原地。
     var tab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+    // 深链待滚动目标：只在 debugGotoSerial 变化时由 LaunchedEffect 设置，页面滚到位后回调清回 null。
+    // 正常打开时 serial=0、debugGoto=null，pendingBlock 一直是 null，页面收不到任何额外状态变化。
+    var pendingBlock by remember { mutableStateOf(if (debugGotoSerial > 0) debugGoto?.blockKey else null) }
+    LaunchedEffect(debugGotoSerial) {
+        if (debugGotoSerial > 0 && debugGoto != null) {
+            com.dongdong.unlock.Diag.i("deeplink", "effect serial=$debugGotoSerial target=${debugGoto.tab}/${debugGoto.blockKey}")
+            tab = debugGoto.tab
+            pendingBlock = debugGoto.blockKey
+        }
+    }
     // 2026-12-13：外观之外的页面（例如高级页的「中央图标（调试）」）直接写
     // SharedPreferences，不经过 Activity 的 appearanceState；切回外观页要把外观重新读一遍，
     // 否则预览卡还停在旧的图标形状（用户报的「高级设成五角星，预览还是房子」）。
@@ -259,6 +272,8 @@ internal fun ComposeSettingsApp(
                         previewTianmaRoot = previewTianmaRoot,
                         settings = cachedSettings,
                         onSettingsChange = { cachedSettings = it },
+                        scrollToBlockKey = pendingBlock,
+                        onScrollToBlockDone = { pendingBlock = null },
                     )
                 }
                 BottomTabBar(
@@ -317,6 +332,8 @@ internal fun ComposeSettingsApp(
                             previewTianmaRoot = previewTianmaRoot,
                             settings = cachedSettings,
                             onSettingsChange = { cachedSettings = it },
+                            scrollToBlockKey = pendingBlock,
+                            onScrollToBlockDone = { pendingBlock = null },
                         )
                     }
                 }
@@ -690,6 +707,8 @@ private fun TabContent(
     previewTianmaRoot: String? = null,
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
+    scrollToBlockKey: String? = null,
+    onScrollToBlockDone: () -> Unit = {},
 ) {
     when (tab) {
         SettingsTab.APPEARANCE -> AppearanceScreen(
@@ -703,6 +722,8 @@ private fun TabContent(
             previewTimeText = previewTimeText,
             spec = spec,
             showPreview = !spec.sidePreview,
+            scrollToBlockKey = scrollToBlockKey,
+            onScrollToBlockDone = onScrollToBlockDone,
         )
         SettingsTab.MEDIA, SettingsTab.BEHAVIOR, SettingsTab.ADVANCED -> RegistryPage(
             sections = when (tab) {
@@ -727,6 +748,8 @@ private fun TabContent(
             onExportDiagnostics = onExportDiagnostics,
             previewMediaRoot = previewMediaRoot,
             previewTianmaRoot = previewTianmaRoot,
+            scrollToBlockKey = scrollToBlockKey,
+            onScrollToBlockDone = onScrollToBlockDone,
         )
     }
 }
@@ -752,6 +775,8 @@ private fun TabContentHost(
     previewTianmaRoot: String? = null,
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
+    scrollToBlockKey: String? = null,
+    onScrollToBlockDone: () -> Unit = {},
 ) {
     val saveableState = rememberSaveableStateHolder()
     Box(modifier = Modifier.fillMaxSize()) {
@@ -777,6 +802,8 @@ private fun TabContentHost(
                     previewTianmaRoot = previewTianmaRoot,
                     settings = settings,
                     onSettingsChange = onSettingsChange,
+                    scrollToBlockKey = scrollToBlockKey,
+                    onScrollToBlockDone = onScrollToBlockDone,
                 )
             }
         }

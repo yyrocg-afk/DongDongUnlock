@@ -14,6 +14,12 @@
 
 它不是密码锁，不加密数据，也不能替代系统的 PIN 或图案锁。应用不联网、不读其他应用的界面内容，设置都只存在本机。
 
+## 锁屏轮播演示
+
+![锁屏媒体轮播演示：开源自制游戏 MORDOBOY GBA、Super Tilt Bro.、Miniplanets](docs/media/carousel-demo.gif)
+
+> 演示中的游戏画面来自开源自制游戏 **MORDOBOY GBA**、**Super Tilt Bro.**、**Miniplanets**；署名与许可见 [CREDITS](CREDITS)。[查看 MP4 版](docs/media/carousel-demo.mp4)。
+
 ## 截图
 
 | 锁屏 | 锁屏外观 |
@@ -40,15 +46,15 @@
 
 ## 安装
 
-去 [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) 下载最新的 `DongDongUnlock-<版本>.apk`，目前是 2.0.1。安装时允许浏览器或文件管理器"安装未知应用"。
+去 [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) 下载最新的 `DongDongUnlock-<版本>.apk`，目前是 2.0.2。安装时允许浏览器或文件管理器"安装未知应用"。
 
 也可以用 adb：
 
 ```sh
-adb install DongDongUnlock-2.0.1.apk
+adb install DongDongUnlock-2.0.2.apk
 ```
 
-从 2.0.0 / 1.9.9 或更早的正式版升级可以直接覆盖安装（同一把发布签名），设置会保留；旧测试包或不同签名的包需要先卸载。APK 不包含封面和视频素材，那些来自你自己的媒体库。
+从 2.0.1 / 2.0.0 / 1.9.9 或更早的正式版升级可以直接覆盖安装（同一把发布签名），设置会保留；旧测试包或不同签名的包需要先卸载。APK 不包含封面和视频素材，那些来自你自己的媒体库。
 
 ## 第一次使用
 
@@ -80,18 +86,17 @@ adb install DongDongUnlock-2.0.1.apk
 - 到"媒体"页选好目录扫一次，再打开媒体轮播就可以。两个库可以只用其中一个，也能按平台挑。
 - ES-DE 的 `gamelist.xml` 里有中文游戏名时，会优先使用中文名显示。
 - 媒体素材的版权属于各自权利人，本项目不附带，也不分发。
-- 后续 README 配图与功能演示中的游戏画面使用开源自制游戏素材（见下方「演示素材」），不随 APK 分发。
+- README 的锁屏轮播演示动图与配图使用开源自制游戏素材（见下方「演示素材」），不随 APK 分发。
 
 ## 演示素材
 
-本项目后续的演示与功能展示（README 配图、动图及功能演示）统一使用以下开源自制游戏，画面为在设备锁屏上实拍后裁剪、缩放或拼接，仅用于展示本应用功能，与原作者无隶属或背书关系；游戏本体不随本项目分发：
+本项目的演示与功能展示（README 配图、动图及功能演示：`docs/media/carousel-demo.gif` / `.mp4`、`docs/screenshots/lock.png` 等）统一使用以下开源自制游戏，画面为在设备锁屏上实拍后裁剪、缩放或拼接，仅用于展示本应用功能，与原作者无隶属或背书关系；游戏本体不随本项目分发：
 
 - **MORDOBOY GBA**（GBA，街机格斗）— © 2026 lipucka；代码 MIT License，美术 / 音乐 / 音效 CC BY 4.0；[Codeberg](https://codeberg.org/lipucka/MORDOBOY-GBA)（v1.05）
 - **Super Tilt Bro.**（NES，平台格斗）— © sgadrat；WTFPL v2；[GitHub](https://github.com/sgadrat/super-tilt-bro)（v2.6）
 - **Miniplanets**（Genesis / Mega Drive，3D 迷你星球平台跳跃）— © 2016, 2022 Javier Degirolmo (Sik)；zlib License；[GitHub](https://github.com/sikthehedgehog/miniplanets)（REMIX REV04）
-- **Unarmed**（SNES 补位，多人竞技场射击）— © Ties Stuij；GPLv3；[GitHub](https://github.com/stuij/unarmed)
 
-各游戏的完整署名与许可说明见 [CREDITS](CREDITS)。
+各游戏的完整署名、许可原文位置与修改说明见 [CREDITS](CREDITS) 与 `docs/licenses/`。
 
 ## 启动游戏（测试性 / 实验性）
 
@@ -164,11 +169,15 @@ RELEASE_KEY_PASSWORD
 
 感谢 Moo_ningning 的支持。
 
-感谢开源自制游戏 MORDOBOY GBA、Super Tilt Bro.、Miniplanets、Unarmed 的作者。
+感谢 Bilibili UP 主 dobzpoq 的 Kpa 系列开源作品（KpaHome / Kpalock / Kpalog / KpaShots / KpaCapture），为咚咚解锁的防闪与时序加固提供参考与启发。
+
+感谢 coconomo 的硬件支持和投喂。
+
+感谢开源自制游戏 MORDOBOY GBA、Super Tilt Bro.、Miniplanets 的作者。
 
 ## 许可与第三方
 
 - 本项目是 [jarman（ikanam）的 TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 的衍生作品，上游的核心实现来自原作者。上游公开时没有 LICENSE 文件，本项目按保留署名和来源的方式分发，详见 [CREDITS](CREDITS) 和 [NOTICE](NOTICE)。
 - 运行时依赖 AndroidX Media3（`androidx.media3:media3-exoplayer`，Apache License 2.0）、Jetpack Compose 及其他 AndroidX 组件，其余是 Android 系统 API。
 - 游戏封面、视频等媒体素材的版权属于各自权利人，本项目不附带，请自备合法的 ES-DE / 天马G 媒体库。
-- 后续 README 与功能演示中使用的开源自制游戏素材署名与许可见 [CREDITS](CREDITS)。
+- README 演示动图、配图与锁屏演示截图中使用的开源自制游戏素材，其署名与许可原文见 [CREDITS](CREDITS) 与 `docs/licenses/`。

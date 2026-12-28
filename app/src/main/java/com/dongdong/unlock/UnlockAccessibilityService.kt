@@ -6,6 +6,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -53,6 +54,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -63,15 +65,22 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 class UnlockAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val pressCounter = TriplePressCounter(3, MAX_PRESS_GAP_MS)
+    private val pressCounter = TriplePressCounter(TRIPLE_PRESS_REQUIRED, MAX_PRESS_GAP_MS)
     // 1.8.8 (065 / Q1=B): tapping the centre icon runs its own three-tap counter. The two sets
     // clear each other, so a mixed tap-tap-key sequence never unlocks by accident.
-    private val iconPressCounter = TriplePressCounter(3, MAX_PRESS_GAP_MS)
+    private val iconPressCounter = TriplePressCounter(TRIPLE_PRESS_REQUIRED, MAX_PRESS_GAP_MS)
+    // WO-07 4.3：三击进行中（第 1–2 下已计且未超 MAX_PRESS_GAP_MS）时不让强制揭盖抢跑
+    // （S2a-T2 第三下迟到时 cover_open_forced 先开盖、一帧后解锁收尾重置图层 → flash JUMP）。
+    // TriplePressCounter 不暴露 lastPressAt，这里另记最近一下的 elapsedRealtime 与推迟起点。
+    private var pressProgressAt = 0L
+    private var iconPressProgressAt = 0L
+    private var coverPressDeferStartedAt = 0L
     private var swipeLit = 0
     private var swipeFraction = 0f
     private val lockCycleState = LockCycleState()
@@ -85,6 +94,19 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var lockSwipeHintView: TextView? = null
     private var lockStatusBarView: View? = null
     private var lockBackgroundImageView: ImageView? = null
+    // WO-04 缺口2：背景图解码可能早于视图首次 attach（冷启动建树到首帧 traversal 之间约 91ms），
+    // 旧回调在 isAttachedToWindow=false 时直接丢弃且不再重试。暂存待应用的位图，attach 时
+    // 校验视图身份与 URI 后 setImageBitmap + fadeInLockBackground()。
+    private var pendingBackgroundView: ImageView? = null
+    private var pendingBackgroundUri: String? = null
+    private var pendingBackgroundBitmap: Bitmap? = null
+    // WO-07 4.4（ID-190）：重启后首次绑定常早于外置存储挂载，解码失败（返回 null）旧代码直接
+    // 丢弃且永不重试，预建浮层整场停在黑底。记在途请求 + 退避重试，失败自动重试，存储就绪/
+    // 亮熄屏事件再触发。
+    private var backgroundLoadInFlightUri: String? = null
+    private var backgroundLoadInFlightView: ImageView? = null
+    private val backgroundLoadRetry = BackgroundLoadRetryPolicy()
+    private val backgroundLoadRetryRunnable = Runnable { retryBackgroundLoad() }
     // 1.9.8 follow-up: solid colour background is its own layer above the always-black root, so
     // the slow reveal can keep the panel black through the icon/hint stages and fade the chosen
     // colour in on the same wallpaper stage a background photo uses.
@@ -622,6 +644,29 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var mediaAdvanceArmed = false
     private var appliedAppearance: LockAppearance? = null
     private var unlockFadeAnimator: ValueAnimator? = null
+    // WO-07 4.2：本次淡出的起始窗口 alpha（收尾段沿同一条 AccDecel 曲线续接到 0）。
+    private var unlockFadeStartAlpha = 1f
+    // WO-07 4.5：连接时屏幕已亮且键卫在显 → 已抢先布防本次唤醒；在真正熄屏之前到达的
+    // ACTION_SCREEN_ON 广播都属于同一次亮屏，忽略以免把刚启动的揭幕重新压黑。
+    private var connectWakeOwnsDisplay = false
+    private val unlockFadeInterpolator = AccelerateDecelerateInterpolator()
+    /** ID-176：解锁淡出 / 自动息屏淡黑各自的动画代际守卫（取消后的结束回调必须失效）。 */
+    private val unlockFadeGuard = UnlockFadeGuard()
+    private val autoOffFadeGuard = UnlockFadeGuard()
+    // WO-04 缺口1：解锁窗口（延迟 + 淡出）内面板是否曾非交互。finishUnlock() 只采样当刻
+    // isScreenInteractive() 会漏掉「断电后又被快速点亮、ACTION_SCREEN_OFF 广播迟到」（S2b d=0.12/0.38）：
+    // 当刻又亮回来就误走正常解锁 + hideLockOverlay，把系统锁屏/桌面露在亮屏上。淡出帧回调采样 +
+    // 后台 20ms 采样（主线程卡顿时帧回调不跑）共同置位；一旦置位本次解锁中止，恢复不透明锁屏。
+    @Volatile
+    private var unlockPanelWentDark = false
+    @Volatile
+    private var unlockPanelWatchGeneration = 0
+    private val unlockPanelWatchExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "UnlockPanelWatch").apply { isDaemon = true }
+    }
+    private val interruptUnlockOnPanelDark = Runnable {
+        if (unlockPending) finishUnlock()
+    }
     private var revealTimelineAnimator: ValueAnimator? = null
     private var progressView: DotProgressView? = null
     // ID-019: 媒体帧可启动时的「按 START 启动」小字（建树预建，显示期只动 alpha）。
@@ -635,6 +680,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var lastDpadSignalFromHat = false
     private var screenReceiverRegistered = false
     private var batteryReceiverRegistered = false
+    private var storageReceiverRegistered = false
     private var batteryPercent: Int? = null
     private var batteryCharging = false
     private var batteryFull = false
@@ -703,6 +749,10 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var wakeBrightnessHeld = false
     // 1.9.8 cold-start: true until the first ACTION_SCREEN_ON after onServiceConnected().
     private var firstWakeAfterConnect = true
+    // ID-177 首帧指标（仅日志）：onServiceConnected / ACTION_SCREEN_ON 的 uptime 锚点。
+    private var serviceConnectUptime = 0L
+    private var wakeScreenOnUptime = 0L
+    private var firstOpaqueProbeToken = 0
     // Number of ready Choreographer frames already waited after the lock layers became laid out.
     private var wakeRampReadyFrames = 0
     // Uptime at which the wake brightness ramp starts handing the panel back. Compared with the
@@ -819,11 +869,61 @@ class UnlockAccessibilityService : AccessibilityService() {
             " vv=" + (mediaVideoView?.let { "" + it.width + "x" + it.height + " a=" + it.alpha + " avail=" + it.isAvailable }))
     }
 
+    /**
+     * ID-177 首帧指标（仅日志、低开销）：屏幕亮起或熄屏期绑定布防后，挂一个 Choreographer
+     * 探针，直到首帧「不透明」画面（黑封面整幅盖住，或窗口+黑幕已不透明）提交前一刻打一条
+     * `wake| first_frame opaque` 后自行停止；超时也只打一条 deadline 就停。
+     */
+    private fun opaqueFrameVisible(): Boolean {
+        val cover = wakeCoverView
+        if (cover != null && cover.isAttachedToWindow && cover.isLaidOut &&
+            cover.width > 0 && cover.height > 0 &&
+            cover.alpha >= 0.99f && cover.blackFraction() >= 0.99f
+        ) {
+            return true
+        }
+        val overlay = lockOverlay ?: return false
+        val params = overlay.layoutParams as? WindowManager.LayoutParams ?: return false
+        return overlay.isAttachedToWindow && overlay.isLaidOut &&
+            params.alpha >= 0.99f && overlay.alpha >= 0.99f &&
+            (lockScrimView?.alpha ?: 0f) >= 0.99f
+    }
+
+    private fun startFirstOpaqueFrameProbe(source: String) {
+        val token = ++firstOpaqueProbeToken
+        val choreographer = android.view.Choreographer.getInstance()
+        val startedAt = SystemClock.uptimeMillis()
+        val callback = object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (token != firstOpaqueProbeToken) return
+                val now = SystemClock.uptimeMillis()
+                if (opaqueFrameVisible()) {
+                    val fromScreenOn =
+                        if (wakeScreenOnUptime > 0L) now - wakeScreenOnUptime else -1L
+                    val fromConnect =
+                        if (serviceConnectUptime > 0L) now - serviceConnectUptime else -1L
+                    Diag.i(TAG, "wake| first_frame opaque source=" + source +
+                        " from_screen_on=" + fromScreenOn + " from_connect=" + fromConnect +
+                        " uptime=" + now)
+                    return
+                }
+                if (now - startedAt >= FIRST_FRAME_PROBE_MAX_MS) {
+                    Diag.w(TAG, "wake| first_frame deadline source=" + source +
+                        " waited=" + (now - startedAt))
+                    return
+                }
+                choreographer.postFrameCallback(this)
+            }
+        }
+        choreographer.postFrameCallback(callback)
+    }
+
     private val deferredWakeReveal = Runnable {
         if (!lockCycleState.isLocked || !isScreenInteractive()) return@Runnable
         Diag.i(TAG, "wake| reveal_after_black")
         lockOverlayAddRetries = 0
         coverOpenDefers = 0
+        coverPressDeferStartedAt = 0L
         showLockOverlay(wakeUp = true)
         // The CRT must open onto a finished lock screen. While the cover is closed the overlay fades
         // its content in underneath, so the raster can never reveal a half-built frame (icon only, or
@@ -851,6 +951,14 @@ class UnlockAccessibilityService : AccessibilityService() {
     private val openWakeCoverWhenReady: Runnable = object : Runnable {
         override fun run() {
             if (!lockCycleState.isLocked) return
+            if (unlockPending) {
+                // WO-04 缺口3: 解锁延迟/淡出进行中不揭盖，让位给解锁流程。提前强开会先开盖露出
+                // 内容 0.01，随后淡出收尾一帧内重置图层并放盖，flash 守卫判 JUMP（S2a-T2 实测
+                // rise=0.74）。保持黑封面直到解锁收尾；若解锁被中断，由下一次唤醒重新布防。
+                mainHandler.removeCallbacks(this)
+                mainHandler.postDelayed(this, WAKE_COVER_CONTENT_POLL_MS)
+                return
+            }
             val waited = SystemClock.elapsedRealtime() - coverOpenWaitStartedAt
             if (!isScreenInteractive()) {
                 // Do not strand the cover closed on a transient interactive=false during a wake.
@@ -867,12 +975,53 @@ class UnlockAccessibilityService : AccessibilityService() {
                 mainHandler.postDelayed(this, WAKE_COVER_CONTENT_POLL_MS)
                 return
             }
-            if (!contentReady) Diag.w(TAG, "wake| cover_open_forced waited=" + waited)
+            if (!contentReady) {
+                // WO-07 4.3: 三击进行中（前两下已计、第三下未到）先不强制揭盖。否则开盖后
+                // 内容刚以 0.01 露出就被接踵而至的第三下解锁收尾重置图层（S2a-T2 r3
+                // cover_open_forced 7862.056 → unlock start 7862.065，flash 判 JUMP）。
+                if (shouldDeferCoverOpenForPress()) {
+                    mainHandler.postDelayed(this, WAKE_COVER_CONTENT_POLL_MS)
+                    return
+                }
+                Diag.w(TAG, "wake| cover_open_forced waited=" + waited +
+                    " content=" + (lockContentView?.alpha ?: 0f) +
+                    " bg=" + backgroundLayerAlpha() +
+                    " windowAlpha=" + ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha))
+            }
             openWakeCoverAfterContent.run()
         }
     }
+
+    /**
+     * WO-07 4.3：三击进行中（任一计数器 1–2 且最后一下在 MAX_PRESS_GAP_MS 内）返回 true 并
+     * 要求调用方稍后再试；从首次推迟起最多拖 WAKE_COVER_PRESS_DEFER_MAX_MS，超时不再拖
+     * （按键超时被 reset 后也自动放行）。只影响已超时的强制揭盖，内容就绪的正常揭盖不走这里。
+     */
+    private fun shouldDeferCoverOpenForPress(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (!triplePressInProgress(now)) {
+            coverPressDeferStartedAt = 0L
+            return false
+        }
+        if (coverPressDeferStartedAt == 0L) {
+            coverPressDeferStartedAt = now
+            Diag.i(TAG, "wake| cover_open_deferred press key=" + pressCounter.count +
+                "/" + iconPressCounter.count)
+        }
+        return now - coverPressDeferStartedAt < WAKE_COVER_PRESS_DEFER_MAX_MS
+    }
+
+    private fun triplePressInProgress(now: Long): Boolean {
+        val keyInProgress = pressCounter.count in 1 until TRIPLE_PRESS_REQUIRED &&
+            pressProgressAt > 0L && now - pressProgressAt <= MAX_PRESS_GAP_MS
+        val iconInProgress = iconPressCounter.count in 1 until TRIPLE_PRESS_REQUIRED &&
+            iconPressProgressAt > 0L && now - iconPressProgressAt <= MAX_PRESS_GAP_MS
+        return keyInProgress || iconInProgress
+    }
     private val openWakeCoverAfterContent: Runnable = Runnable {
         if (!lockCycleState.isLocked) return@Runnable
+        // WO-04 缺口3: 同 openWakeCoverWhenReady —— 解锁延迟/淡出进行中不揭盖。
+        if (unlockPending) return@Runnable
         if (!isScreenInteractive()) {
             val waited = SystemClock.elapsedRealtime() - coverOpenWaitStartedAt
             if (waited < WAKE_COVER_INACTIVE_MAX_MS) {
@@ -898,18 +1047,55 @@ class UnlockAccessibilityService : AccessibilityService() {
             }
             Diag.w(TAG, "wake| cover_open_uncovered reason=no_lock_window")
         }
+        // WO-11 4.3: 走到开盖而内容还没拉齐（强制揭盖/看门狗；主线程卡顿让 220ms 淡入
+        // 还没跑出首帧）时，在闭合的黑封面后把揭幕收口成完整不透明锁屏再开盖。
+        finishRevealForForcedCoverOpen()
         Diag.i(TAG, "wake| cover_open")
         openWakeCover()
+    }
+
+    /**
+     * WO-11 4.3：强制揭盖（内容过 400ms 预算或 1200ms 看门狗）时，若内容还没拉齐（S4b-t4/
+     * t5/t6、S2c-d0.30-g0.50、S2b-d0.18/d0.30、p1 S2b-d0.50：主线程卡顿 550–1000ms，淡入的
+     * 首帧还没 tick），封面此刻仍整幅闭合——在盖后把揭幕直接收口：取消残余动画，窗口/视图
+     * alpha=1、根布局黑底、scrim=0、content/bg=1，开盖不会以 0.05 残影开场，也不会被残余
+     * 动画帧写回小值。只改 alpha/颜色，不换窗、不增删视图。
+     */
+    private fun finishRevealForForcedCoverOpen() {
+        if ((lockContentView?.alpha ?: 0f) >= 0.99f) return
+        val overlay = lockOverlay ?: return
+        Diag.i(TAG, "wake| cover_open_settle content=" + (lockContentView?.alpha ?: 0f) +
+            " bg=" + backgroundLayerAlpha() + " revealInProgress=" + lockRevealInProgress)
+        cancelLockRevealAnimations()
+        overlay.alpha = 1f
+        overlay.setBackgroundColor(Color.BLACK)
+        setLockOverlayWindowAlpha(1f)
+        setLockOverlayTouchable(true)
+        setLockOverlayFocusable(true)
+        lockScrimView?.animate()?.cancel()
+        lockScrimView?.alpha = 0f
+        lockContentView?.alpha = 1f
+        composeCompleteLockLayers()
+        setBackgroundLayerAlpha(1f)
     }
     /**
      * Last-resort net for a cover left closed while the lock screen is actually up (for example a
      * transient non-interactive reading swallowed the open polling runnable). Never restarts an
      * open already in flight; it only nudges a closed, idle cover into opening.
      */
-    private val forceOpenCoverWatchdog = Runnable {
-        if (!lockCycleState.isLocked || !isScreenInteractive() || lockOverlay == null) return@Runnable
+    private val forceOpenCoverWatchdog: Runnable = Runnable {
+        // WO-04 缺口3: 解锁延迟/淡出进行中不催开（让位给解锁流程收尾）。
+        if (!lockCycleState.isLocked || !isScreenInteractive() || unlockPending ||
+            lockOverlay == null
+        ) return@Runnable
         val cover = wakeCoverView ?: return@Runnable
         if (cover.alpha >= 0.5f && wakeCoverAnimator == null && !wakeCoverOpenActive) {
+            if (shouldDeferCoverOpenForPress()) {
+                // WO-07 4.3: 同 openWakeCoverWhenReady，三击进行中不催开。
+                mainHandler.removeCallbacks(forceOpenCoverWatchdog)
+                mainHandler.postDelayed(forceOpenCoverWatchdog, WAKE_COVER_CONTENT_POLL_MS)
+                return@Runnable
+            }
             Diag.w(TAG, "wake| cover_open_watchdog progress=" + cover.progress +
                 " alpha=" + cover.alpha)
             openWakeCoverAfterContent.run()
@@ -1101,6 +1287,44 @@ class UnlockAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    if (isScreenInteractive()) {
+                        // WO-07 4.1：极短关开或主线程卡顿时，OFF 广播会迟到到屏幕已亮回来之后
+                        // 才送达（S4b-t9/t10 40/19ms、S5 off0.05 47ms、S2a-T4 r2 91ms 残留）。
+                        // 面板此刻没黑：不得压黑封面、更不得 remove/add 换窗（亮屏上换窗的
+                        // 1–2 帧空隙会露出键卫/底层），也不动进行中的揭幕/解锁。
+                        // WO-07 4.5 细化（S5 off0.30 实测）：这条被跳过的迟到 OFF 不得清
+                        // connect-awake 所有权——它和随后的 ON 属于同一次亮屏（先关后开、OFF
+                        // 广播晚到），清了会把那条 ON 当新唤醒再压黑揭幕一遍（WALLPAPER_EARLY）。
+                        val windowAlpha =
+                            (lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha ?: 0f
+                        // WO-11 4.1: 只有「本次亮屏已布防」才配继续跳过——所有权在握、解锁淡出
+                        // 进行中（S2a-T4 r2）、或锁屏已不透明盖住屏幕（已 prepared 垫帧或窗口
+                        // alpha=1）。其余（已解锁 !isLocked，或冷绑定 interactive 空档里锁屏还
+                        // 没布防：windowAlpha<0.99 且未 prepared，S4b-t10/S2b-d0.46/d0.50、
+                        // S2c-d0.40、S2b-d0.38）面板此刻亮着桌面/键卫，随后的 ON 还可能要
+                        // 46–709ms 才到：不能再等。
+                        val lockedCovered = lockCycleState.isLocked &&
+                            (iconPreparedForWake || windowAlpha >= 0.99f)
+                        if (connectWakeOwnsDisplay || unlockPending || lockedCovered) {
+                            Diag.i(TAG, "wake| screen_off skip=already_awake locked=" + lockCycleState.isLocked +
+                                " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
+                                " windowAlpha=" + windowAlpha)
+                            return
+                        }
+                        // WO-11 4.1: 未布防的亮屏遇到迟到 OFF——不换窗、不增删视图、不 raise
+                        // 封面，立刻走一次与亮屏广播相同的安全布防（锁周期→压黑→黑封面→
+                        // 260ms 后揭幕），并记下本次亮屏所有权：随后那条迟到的 ON 命中
+                        // connect_wake 被跳过，不再二次压黑。
+                        Diag.i(TAG, "wake| screen_off recover=uncovered locked=" + lockCycleState.isLocked +
+                            " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
+                            " windowAlpha=" + windowAlpha)
+                        connectWakeOwnsDisplay = true
+                        handleWakeFromScreenOn("late_screen_off")
+                        return
+                    }
+                    // WO-07 4.5：面板确已不交互（真熄屏）才结束 connect-awake 的同次所有权；
+                    // 解锁提交（finishUnlock）与重新连接也会结束它，所有权不跨过真实关开/解锁。
+                    connectWakeOwnsDisplay = false
                     Diag.i(TAG, "wake| screen_off locked=" + lockCycleState.isLocked +
                         " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
                         " windowAlpha=" + ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha))
@@ -1175,66 +1399,122 @@ class UnlockAccessibilityService : AccessibilityService() {
                     }
                     statusBatteryIconView?.setChargingAnimationEnabled(false)
                     preloadBackgroundImage()
+                    ensureBackgroundLoaded()
                     armForNextScreenOn()
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
-                    val coldWake = firstWakeAfterConnect
-                    firstWakeAfterConnect = false
-                    val overlayExistedAtWake = lockOverlay != null
-                    Diag.i(TAG, "wake| screen_on locked=" + lockCycleState.isLocked +
-                        " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
-                        " cold=" + coldWake + " ov_existed=" + overlayExistedAtWake +
-                        " windowAlpha=" + ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha))
-                    // TEMP: log every composed frame of this wake (1.5b black-frame hunt).
-                    startFrameTrace("wake")
-                    mainHandler.removeCallbacks(powerSleep)
-                    powerSleepPending = false
-                    // Every screen-on must be a locked screen. If a previous unlock finished
-                    // after the panel went dark, lockCycleState may still be unlocked; recover
-                    // here instead of leaving the hidden overlay transparent over the desktop.
-                    if (!lockCycleState.isLocked) lockCycleState.lockNow()
-                    val pendingUnlockAtWake = unlockPending
-                    clearPendingUnlock()
-                    if (pendingUnlockAtWake) {
-                        // A power cycle interrupted an unlock. Hide the persistent window and
-                        // let showLockOverlay() reset every layer before revealing it again.
-                        setLockOverlayWindowAlpha(0f)
-                        iconPreparedForWake = false
+                    if (connectWakeOwnsDisplay) {
+                        // WO-07 4.5：本次亮屏已在 onServiceConnected 里抢先布防过（屏幕自那以后
+                        // 没真正熄过），这条迟到的 ON 广播属于同一次唤醒：忽略，不重新压黑揭幕。
+                        // 所有权到此消费完毕；所有权不得跨过真实关开被带进下一轮。
+                        connectWakeOwnsDisplay = false
+                        Diag.i(TAG, "wake| screen_on skip=connect_wake locked=" + lockCycleState.isLocked)
+                        return
                     }
-                    // Do not call prepareIconOnlyForWake() here. It makes the persistent
-                    // window visible immediately, which can composite its previous buffer
-                    // before this handler has reset the child layers. showLockOverlay() and
-                    // animateLockOverlayIn() reset those layers while the window is hidden.
-                    statusBatteryIconView?.setChargingAnimationEnabled(true)
-                    // Hold a black frame for a fixed delay after the panel starts to light up,
-                    // and reveal only after it. The display can present its old buffer (the
-                    // wallpaper, or a carousel frame) for tens of milliseconds before our first
-                    // frame is committed, and no layer alpha can hide that; only a dark panel
-                    // can. The user accepted this delay over a flash.
-                    holdWakeBrightness()
-                    lockScrimView?.animate()?.cancel()
-                    lockScrimView?.alpha = 1f
-                    blackoutPreparedFrame()
-                    setLockOverlayWindowAlpha(1f)
-                    holdWakeCoverBlack()
-                    // Never remove/re-add the cover while the panel is lighting up: SurfaceFlinger
-                    // drops the old surface and the window underneath is exposed until the new
-                    // one draws. A dark panel plus the persistent layers is the only safe hold.
-                    startFlashGuard(
-                        tag = "wake",
-                        coldWake = coldWake,
-                        overlayExistedAtWake = overlayExistedAtWake,
-                        brightnessHeldAtWake = hasActiveBrightnessHold(),
-                    )
-                    mainHandler.removeCallbacks(deferredWakeReveal)
-                    mainHandler.removeCallbacks(openWakeCoverWhenReady)
-                    mainHandler.removeCallbacks(openWakeCoverAfterContent)
-                    mainHandler.removeCallbacks(forceOpenCoverWatchdog)
-                    mainHandler.postDelayed(deferredWakeReveal, WAKE_BLACK_HOLD_MS)
+                    if (lockScreenSettledAwake()) {
+                        // WO-07 4.1：迟到的重复 ON 广播（S5 off0.15/off0.30 实测亮屏 1s 后才到）
+                        // 落到已稳定显示的锁屏上；再走一遍黑盖 + 揭幕只会把锁屏重新压黑闪一遍。
+                        Diag.i(TAG, "wake| screen_on skip=settled windowAlpha=" +
+                            ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha))
+                        return
+                    }
+                    handleWakeFromScreenOn("broadcast")
                 }
             }
         }
+    }
+
+    /**
+     * WO-07 4.1：仅当锁屏已完整稳定显示（已解锁态、无揭幕在跑、窗口/内容全不透明、
+     * 黑幕已退、封面已开）才认定迟到的 ON 广播是重复投递；其余一律照常处理。
+     */
+    private fun lockScreenSettledAwake(): Boolean {
+        if (!isScreenInteractive()) return false
+        if (!lockCycleState.isLocked || unlockPending || iconPreparedForWake) return false
+        if (lockRevealInProgress) return false
+        val overlay = lockOverlay ?: return false
+        val params = overlay.layoutParams as? WindowManager.LayoutParams ?: return false
+        if (params.alpha < 0.99f || overlay.alpha < 0.99f) return false
+        if ((lockContentView?.alpha ?: 0f) < 0.99f) return false
+        if ((lockScrimView?.alpha ?: 0f) > 0.01f) return false
+        val cover = wakeCoverView ?: return false
+        return cover.progress >= 0.995f && cover.alpha <= 0.01f
+    }
+
+    /**
+     * WO-07 4.5：ACTION_SCREEN_ON 处理体独立成函数，两处共用——真正的亮屏广播，以及服务
+     * 连接时屏幕已亮且系统键卫在显（重启后首次启用 / 亮屏绑定）的抢先布防。两处同一套
+     * 安全序列：只改 alpha/亮度/内容，不增删窗口、不换窗（红线 1）。
+     */
+    private fun handleWakeFromScreenOn(source: String) {
+        val screenOnAt = SystemClock.uptimeMillis()
+        wakeScreenOnUptime = screenOnAt
+        Diag.i(TAG, "wake| first_frame screen_on uptime=" + screenOnAt +
+            if (source == "connect") " source=connect_awake" else "")
+        val coldWake = firstWakeAfterConnect
+        firstWakeAfterConnect = false
+        val overlayExistedAtWake = lockOverlay != null
+        Diag.i(TAG, "wake| screen_on locked=" + lockCycleState.isLocked +
+            " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
+            " cold=" + coldWake + " ov_existed=" + overlayExistedAtWake +
+            " windowAlpha=" + ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha) +
+            " source=" + source)
+        // TEMP: log every composed frame of this wake (1.5b black-frame hunt).
+        startFrameTrace("wake")
+        mainHandler.removeCallbacks(powerSleep)
+        powerSleepPending = false
+        // Every screen-on must be a locked screen. If a previous unlock finished
+        // after the panel went dark, lockCycleState may still be unlocked; recover
+        // here instead of leaving the hidden overlay transparent over the desktop.
+        if (!lockCycleState.isLocked) lockCycleState.lockNow()
+        val pendingUnlockAtWake = unlockPending
+        clearPendingUnlock()
+        if (pendingUnlockAtWake) {
+            // A power cycle interrupted an unlock. Hide the persistent window and
+            // let showLockOverlay() reset every layer before revealing it again.
+            setLockOverlayWindowAlpha(0f)
+            iconPreparedForWake = false
+        }
+        // WO-11 4.4: 上一轮揭幕若还在跑（S3-resleep-0.05 r3：先一条迟到 ON 的 deferredWakeReveal
+        // 在 713.936 起了 startStandardReveal，267ms 后下一次 ON 进来时它仍在 220ms 淡入中），
+        // 它的帧回调会在本次黑场保持里继续把 content/bg 推到 0.93（虽被 scrim=1 盖住），
+        // flash 守卫按 elapsed<380ms && bg>=0.90 判 WALLPAPER_EARLY。黑场前先取消它：
+        // blackoutPreparedFrame 把层归零，随后 deferredWakeReveal → showLockOverlay 因
+        // lockRevealInProgress=false 重新起一次干净的揭幕。
+        cancelLockRevealAnimations()
+        // Do not call prepareIconOnlyForWake() here. It makes the persistent
+        // window visible immediately, which can composite its previous buffer
+        // before this handler has reset the child layers. showLockOverlay() and
+        // animateLockOverlayIn() reset those layers while the window is hidden.
+        statusBatteryIconView?.setChargingAnimationEnabled(true)
+        // Hold a black frame for a fixed delay after the panel starts to light up,
+        // and reveal only after it. The display can present its old buffer (the
+        // wallpaper, or a carousel frame) for tens of milliseconds before our first
+        // frame is committed, and no layer alpha can hide that; only a dark panel
+        // can. The user accepted this delay over a flash.
+        holdWakeBrightness()
+        lockScrimView?.animate()?.cancel()
+        lockScrimView?.alpha = 1f
+        blackoutPreparedFrame()
+        setLockOverlayWindowAlpha(1f)
+        holdWakeCoverBlack()
+        // Never remove/re-add the cover while the panel is lighting up: SurfaceFlinger
+        // drops the old surface and the window underneath is exposed until the new
+        // one draws. A dark panel plus the persistent layers is the only safe hold.
+        startFlashGuard(
+            tag = "wake",
+            coldWake = coldWake,
+            overlayExistedAtWake = overlayExistedAtWake,
+            brightnessHeldAtWake = hasActiveBrightnessHold(),
+        )
+        mainHandler.removeCallbacks(deferredWakeReveal)
+        mainHandler.removeCallbacks(openWakeCoverWhenReady)
+        mainHandler.removeCallbacks(openWakeCoverAfterContent)
+        mainHandler.removeCallbacks(forceOpenCoverWatchdog)
+        mainHandler.postDelayed(deferredWakeReveal, WAKE_BLACK_HOLD_MS)
+        startFirstOpaqueFrameProbe("wake")
+        ensureBackgroundLoaded()
     }
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -1242,6 +1522,17 @@ class UnlockAccessibilityService : AccessibilityService() {
             if (intent.action == Intent.ACTION_BATTERY_CHANGED) {
                 applyBatteryState(intent)
             }
+        }
+    }
+
+    // WO-07 4.4（ID-190）：重启后首次绑定常早于外置存储挂载。用户解锁（direct-boot 后的
+    // USER_UNLOCKED）或存储卷就绪（MEDIA_MOUNTED, file）都是新的触发点：重开退避预算并补载。
+    private val storageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val action = intent.action ?: return
+            Diag.i(TAG, "bg| storage_ready action=" + action)
+            backgroundLoadRetry.onTrigger()
+            ensureBackgroundLoaded()
         }
     }
 
@@ -1261,6 +1552,8 @@ class UnlockAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         Diag.install(this)
+        serviceConnectUptime = SystemClock.uptimeMillis()
+        Diag.i(TAG, "wake| first_frame connect uptime=" + serviceConnectUptime)
         connectedInstance = WeakReference(this)
         lockCycleState.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -1286,6 +1579,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
         screenReceiverRegistered = true
         registerBatteryReceiver()
+        registerStorageReceiver()
         registerVolumeObserver()
 
         refreshLockBehavior()
@@ -1302,8 +1596,11 @@ class UnlockAccessibilityService : AccessibilityService() {
         // 1.8.6 follow-up: both libraries have their own folder, so the snapshot cache is keyed
         // by the pair, not by the ES-DE folder alone. 1.5.19: decoding the 1.2 MB snapshot is
         // ~300 ms of pure IO/parsing; run it on the media thread, never inline here.
-        val mediaSettings = MediaScreensaverSettingsStore.load(this)
+        // ID-177: reading the media settings (and the one-time legacy-root probe) is only needed
+        // by the background scan; keep it on the media thread so service binding returns without
+        // main-thread preference / directory I/O before the opaque first frame.
         mediaScanExecutor.execute {
+            val mediaSettings = MediaScreensaverSettingsStore.load(this)
             restoreMediaClipsFromDisk(mediaSettings)
             val indexRestored = restoreRomIndexFromDisk(mediaSettings)
             val usable = mediaClipsCache != null && mediaClipsCacheRoot == mediaSettings.mediaRootKey
@@ -1336,7 +1633,33 @@ class UnlockAccessibilityService : AccessibilityService() {
         prebuildLockOverlay()
         ensureWakeCover()
         firstWakeAfterConnect = true
+        connectWakeOwnsDisplay = false
+        // ID-177: bound while the panel is dark (boot auto-bind, or enabled from a dark screen):
+        // leave the same opaque black cover + prepared icon frame that ACTION_SCREEN_OFF leaves,
+        // so the first frames of the next wake cannot show the stale framebuffer or the desktop.
+        if (!isScreenInteractive()) {
+            holdWakeCoverBlack()
+            prepareIconOnlyForWake()
+            armForNextScreenOn()
+            val armedAt = SystemClock.uptimeMillis()
+            Diag.i(TAG, "wake| first_frame connect_armed uptime=" + armedAt +
+                " from_connect=" + (armedAt - serviceConnectUptime) +
+                " overlay=" + (lockOverlay != null) + " cover=" + (wakeCoverView != null))
+            startFirstOpaqueFrameProbe("connect_off")
+        } else if (isKeyguardShowing()) {
+            // WO-07 4.5：重启后首次启用/亮屏绑定常发生在屏幕已亮、系统键卫在显时；旧逻辑
+            // 只预建不布防，要等系统迟到的 ACTION_SCREEN_ON 广播（S5 实测 connect 后
+            // 380ms 才送达）才开始黑盖→揭幕。这里立即走同一套安全序列抢先出首帧不透明，
+            // 随后迟到的 ON 广播由 connectWakeOwnsDisplay 忽略（不重新压黑）。
+            connectWakeOwnsDisplay = true
+            Diag.i(TAG, "wake| connect_awake keyguard=true from_connect=0")
+            handleWakeFromScreenOn("connect")
+        }
     }
+
+    /** WO-07 4.5：系统键卫是否在显（含无密码的滑动键卫）。 */
+    private fun isKeyguardShowing(): Boolean =
+        (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
 
     /** 1.7.1 (006): the six persisted music levels are the only reliable wake-up for a volume change. */
     private fun registerVolumeObserver() {
@@ -1477,6 +1800,10 @@ class UnlockAccessibilityService : AccessibilityService() {
             unregisterReceiver(batteryReceiver)
             batteryReceiverRegistered = false
         }
+        if (storageReceiverRegistered) {
+            unregisterReceiver(storageReceiver)
+            storageReceiverRegistered = false
+        }
         if (volumeObserverRegistered) {
             contentResolver.unregisterContentObserver(volumeObserver)
             volumeObserverRegistered = false
@@ -1488,6 +1815,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         mediaPreferences?.unregisterOnSharedPreferenceChangeListener(mediaPreferenceListener)
         mediaPreferences = null
         mainHandler.removeCallbacksAndMessages(null)
+        unlockPanelWatchExecutor.shutdownNow()
         removeLockOverlay()
         super.onDestroy()
     }
@@ -1582,7 +1910,14 @@ class UnlockAccessibilityService : AccessibilityService() {
         unlockPending = true
         unlockStartedAt = SystemClock.elapsedRealtime()
         Diag.i(TAG, "unlock| start delay=" + delayMillis)
+        unlockPanelWentDark = false
+        startUnlockPanelWatch()
         fadeOutMediaForUnlock()
+        // WO-11 4.2: 三击/解锁打断未完成的揭幕时（S2a-T2：主线程卡顿把内容淡入拖到只在
+        // content=bg=0.05 处被 unlock 定格；scrim 已被 startStandardReveal 清零），若黑封面
+        // 仍整幅遮住屏幕，先在盖后把完整锁屏层拉齐再走淡出，否则收尾段判 GAP。封面已开或
+        // 半开时不拉齐（会直接可见跳变）。
+        completeRevealUnderClosedCoverForUnlock()
         // Stop the six-stage reveal immediately. Otherwise its delayed animators can keep
         // changing child alphas after this unlock has hidden the overlay.
         cancelLockRevealAnimations()
@@ -1611,6 +1946,14 @@ class UnlockAccessibilityService : AccessibilityService() {
             return
         }
         Diag.i(TAG, "unlock| fade_begin")
+        // WO-04 缺口1: 淡出开始前面板已断电（或解锁窗口内曾断电）就不再往下淡：继续把窗口
+        // 淡到透明只会露出系统锁屏/桌面，直接恢复不透明的 icon-only 垫帧等待下一次唤醒。
+        if (unlockPanelWentDark || !isScreenInteractive()) {
+            unlockPanelWentDark = true
+            Diag.i(TAG, "unlock| fade_aborted reason=panel_dark")
+            finishUnlock()
+            return
+        }
 
         val overlay = lockOverlay
         if (overlay == null) {
@@ -1625,12 +1968,38 @@ class UnlockAccessibilityService : AccessibilityService() {
             return
         }
 
+        unlockFadeGuard.cancel()
         unlockFadeAnimator?.cancel()
-        val animator = ValueAnimator.ofFloat(params.alpha, 0f).apply {
-            duration = UNLOCK_FADE_OUT_MS
+        val fadeToken = unlockFadeGuard.begin()
+        val fadeStartAlpha = params.alpha
+        unlockFadeStartAlpha = fadeStartAlpha
+        // WO-07 4.2：可中止段只淡到 UNLOCK_FADE_FLOOR（100ms，AccDecel 曲线 fraction
+        // 0→0.5）；到点提交解锁后由 startUnlockFadeTail() 以同曲线 fraction 0.5→1 续完
+        // 收尾段（50ms），整套淡出仍共 150ms 从全不透明到全透明。面板在淡出中变暗只能
+        // 停在 ≥0.5：合成器在变暗期会冻住最后一帧，α<0.34 时键卫就成为主体（S2b-d0.38、
+        // S2c r2 实测露键卫）。
+        val animator = ValueAnimator.ofFloat(0f, UNLOCK_FADE_ABORT_FRACTION).apply {
+            duration = UNLOCK_FADE_ABORT_MS
+            interpolator = LinearInterpolator()
             addUpdateListener { animation ->
+                if (!unlockFadeGuard.isCurrent(fadeToken)) return@addUpdateListener
                 if (lockOverlay !== overlay) return@addUpdateListener
-                params.alpha = animation.animatedValue as Float
+                if (unlockPanelWentDark || !isScreenInteractive()) {
+                    // WO-04 缺口1: 淡出期间面板断电即中止（不再继续把窗口淡到透明）；
+                    // 下一条主线程消息里 finishUnlock() 走中断分支恢复不透明锁屏。
+                    if (!unlockPanelWentDark) {
+                        unlockPanelWentDark = true
+                        Diag.i(TAG, "unlock| panel_dark mid_fade")
+                    }
+                    mainHandler.removeCallbacks(interruptUnlockOnPanelDark)
+                    mainHandler.post(interruptUnlockOnPanelDark)
+                    return@addUpdateListener
+                }
+                val fadeFraction = animation.animatedValue as Float
+                params.alpha = unlockFadeAlphaAt(
+                    fadeStartAlpha,
+                    unlockFadeInterpolator.getInterpolation(fadeFraction),
+                )
                 try {
                     manager.updateViewLayout(overlay, params)
                 } catch (exception: RuntimeException) {
@@ -1645,7 +2014,73 @@ class UnlockAccessibilityService : AccessibilityService() {
                         // finishUnlock() hides whatever overlay is current, so a replaced
                         // window must not leave the unlock half-finished.
                         Diag.i(TAG, "unlock| fade_end same_overlay=" + (lockOverlay === overlay))
+                        // ID-176: a cancelled or superseded fade still reaches onAnimationEnd
+                        // (ValueAnimator.cancel runs end listeners); only the live generation
+                        // may finish the unlock.
+                        if (!unlockFadeGuard.isCurrent(fadeToken)) return
+                        unlockFadeGuard.cancel()
                         if (unlockPending) finishUnlock()
+                    }
+                },
+            )
+        }
+        unlockFadeAnimator = animator
+        animator.start()
+    }
+
+    private fun unlockFadeAlphaAt(startAlpha: Float, curveFraction: Float): Float =
+        (startAlpha * (1f - unlockFadeInterpolator.getInterpolation(curveFraction)))
+            .coerceIn(0f, 1f)
+
+    /**
+     * WO-07 4.2：解锁提交后的收尾淡出（UNLOCK_FADE_FLOOR→0，UNLOCK_FADE_TAIL_MS）。窗口
+     * alpha 接续同一条 AccDecel 曲线的后半段，整套淡出观感与旧单段 150ms 相同；提交后再
+     * 遇休眠属「finish 在 sleep 之前」，不再有露键卫风险。若黑封面此刻还盖着（抢在黑盖/
+     * 揭幕之前解锁），封面 alpha 同步淡到 0，让键卫经 DARK/OTHER 过渡淡入，而不是 BLACK
+     * 一帧硬切 UNDER（S2a-T4 r2 的 hard_black）。被 clearPendingUnlock()/新唤醒取消时守卫
+     * 代际失效：既不 hide，也不留半透明窗口（随后的 ON 布防/中断路径会重置）。
+     */
+    private fun startUnlockFadeTail() {
+        val overlay = lockOverlay
+        val manager = windowManager
+        val params = overlay?.layoutParams as? WindowManager.LayoutParams
+        if (overlay == null || manager == null || params == null) {
+            hideLockOverlay()
+            return
+        }
+        unlockFadeGuard.cancel()
+        unlockFadeAnimator?.cancel()
+        val tailToken = unlockFadeGuard.begin()
+        val fadeStartAlpha = unlockFadeStartAlpha
+        val cover = wakeCoverView
+        val coverStartAlpha = if (cover != null && cover.alpha > 0.01f) cover.alpha else 0f
+        val animator = ValueAnimator.ofFloat(UNLOCK_FADE_TAIL_START_FRACTION, 1f).apply {
+            duration = UNLOCK_FADE_TAIL_MS
+            interpolator = LinearInterpolator()
+            addUpdateListener { animation ->
+                if (!unlockFadeGuard.isCurrent(tailToken)) return@addUpdateListener
+                if (lockOverlay !== overlay) return@addUpdateListener
+                val fadeFraction = animation.animatedValue as Float
+                val inverse = 1f - unlockFadeInterpolator.getInterpolation(fadeFraction)
+                params.alpha = (fadeStartAlpha * inverse).coerceIn(0f, 1f)
+                if (coverStartAlpha > 0f && wakeCoverView === cover) {
+                    cover?.alpha = (coverStartAlpha * (inverse / UNLOCK_FADE_FLOOR))
+                        .coerceIn(0f, 1f)
+                }
+                try {
+                    manager.updateViewLayout(overlay, params)
+                } catch (exception: RuntimeException) {
+                    Diag.w(TAG, "Unable to animate lock overlay alpha", exception)
+                }
+            }
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (unlockFadeAnimator === animation) unlockFadeAnimator = null
+                        if (!unlockFadeGuard.isCurrent(tailToken)) return
+                        unlockFadeGuard.cancel()
+                        Diag.i(TAG, "unlock| fade_tail_end same_overlay=" + (lockOverlay === overlay))
+                        hideLockOverlay()
                     }
                 },
             )
@@ -1660,35 +2095,82 @@ class UnlockAccessibilityService : AccessibilityService() {
         unlockPending = false
         launchHoldPending = false
         mainHandler.removeCallbacks(unlockWatchdog)
-        Diag.i(TAG, "unlock| finish locked=" + lockCycleState.isLocked + " interactive=" + isScreenInteractive())
+        mainHandler.removeCallbacks(interruptUnlockOnPanelDark)
+        stopUnlockPanelWatch()
+        val interactive = isScreenInteractive()
+        val wentDark = unlockPanelWentDark
+        unlockPanelWentDark = false
         if (!lockCycleState.isLocked) {
             // Nothing left to unlock: the cycle was reset behind our back. Hide the half-faded
             // overlay instead of returning with the pending flag set (ID-060).
+            Diag.i(TAG, "unlock| finish locked=false interactive=" + interactive)
             resetPressProgress()
             hideLockOverlay()
             return
         }
-        if (!isScreenInteractive()) {
-            // The panel went dark while the unlock fade was still running. Do not leave the
-            // overlay hidden after this point; prepare the icon frame for the next wake.
+        if (wentDark || !interactive) {
+            // WO-04 缺口1: 面板在解锁窗口内断过电（哪怕淡出结束当刻又亮回来——休眠后快速点亮、
+            // ACTION_SCREEN_OFF 广播迟到）。此时完成解锁会让窗口透明露出系统锁屏/桌面；中止本次
+            // 解锁，保持锁周期、压顶黑封面与不透明的 icon-only 垫帧，等下一次唤醒重新布防揭屏。
+            Diag.i(TAG, "unlock| interrupted dark=" + wentDark + " interactive=" + interactive)
             lockCycleState.lockNow()
             resetPressProgress()
+            holdWakeCoverBlack()
             prepareIconOnlyForWake()
             return
         }
+        Diag.i(TAG, "unlock| finish locked=true interactive=" + interactive)
+        // WO-07 4.5：用户已解锁，抢先唤醒的所有权到此结束；之后任何 ON（哪怕快速关开后迟到）
+        // 都是新一轮亮屏，必须正常布防重锁。
+        connectWakeOwnsDisplay = false
         lockCycleState.unlock()
         iconPreparedForWake = false
         resetPressProgress()
-        hideLockOverlay()
+        // WO-07 4.2: 已提交。淡出后半段与隐藏分离，见 startUnlockFadeTail()。
+        startUnlockFadeTail()
+    }
+
+    private fun startUnlockPanelWatch() {
+        val generation = ++unlockPanelWatchGeneration
+        scheduleUnlockPanelWatch(generation)
+    }
+
+    private fun stopUnlockPanelWatch() {
+        unlockPanelWatchGeneration++
+    }
+
+    /**
+     * WO-04 缺口1：解锁窗口内每 20ms 在后台线程采一次 isScreenInteractive()。主线程卡顿时
+     * （跳帧）淡出帧回调不运行，只有这里能记录「期间面板断过电」；代际不符立即停。
+     */
+    private fun scheduleUnlockPanelWatch(generation: Int) {
+        if (generation != unlockPanelWatchGeneration) return
+        val task = Runnable {
+            if (generation != unlockPanelWatchGeneration) return@Runnable
+            if (!isScreenInteractive()) unlockPanelWentDark = true
+            scheduleUnlockPanelWatch(generation)
+        }
+        try {
+            unlockPanelWatchExecutor.schedule(task, UNLOCK_PANEL_WATCH_POLL_MS, TimeUnit.MILLISECONDS)
+        } catch (exception: RuntimeException) {
+            // Service torn down: the pending unlock is cancelled together with it.
+        }
     }
 
     private fun clearPendingUnlock() {
         unlockPending = false
         launchHoldPending = false
+        unlockPanelWentDark = false
+        stopUnlockPanelWatch()
         mainHandler.removeCallbacks(unlockWatchdog)
         mainHandler.removeCallbacks(startUnlockFade)
+        mainHandler.removeCallbacks(interruptUnlockOnPanelDark)
+        // ID-176: invalidate the generation before cancel(); cancel() runs the end listener
+        // synchronously, and a stale end must not reach finishUnlock / hideLockOverlay.
+        unlockFadeGuard.cancel()
         unlockFadeAnimator?.cancel()
         unlockFadeAnimator = null
+        unlockFadeStartAlpha = 1f
     }
 
     private fun cancelPendingUnlock() {
@@ -2002,17 +2484,21 @@ class UnlockAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(openWakeCoverWhenReady)
         mainHandler.removeCallbacks(openWakeCoverAfterContent)
         mainHandler.removeCallbacks(forceOpenCoverWatchdog)
-        releaseWakeCover()
-        stopMediaScreensaver(restoreContent = false, restoreIcon = false)
         clearPendingUnlock()
-        resetLockRevealLayersForWake()
-        startHintView?.animate()?.cancel()
-        startHintView?.alpha = 0f
-        clearWakeBrightnessHold()
+        // ID-176: make the lock window transparent while the wake cover is still up, then reset
+        // the layers, and release the opaque cover last. Releasing the cover before the window
+        // became transparent exposed a still-translucent window (stalled/cancelled fade) over
+        // the desktop for a frame.
         setLockOverlayWindowAlpha(0f)
         setLockOverlayTouchable(false)
         setLockOverlayFocusable(false)
         overlay.clearFocus()
+        stopMediaScreensaver(restoreContent = false, restoreIcon = false)
+        resetLockRevealLayersForWake()
+        startHintView?.animate()?.cancel()
+        startHintView?.alpha = 0f
+        clearWakeBrightnessHold()
+        releaseWakeCover()
     }
 
     private fun setLockOverlayTouchable(touchable: Boolean) {
@@ -2114,6 +2600,8 @@ class UnlockAccessibilityService : AccessibilityService() {
         )
         startTripleClipId = pressResult.startClipId
         val complete = pressResult.complete
+        // WO-07 4.3: 记录三击进度时间，供强制揭盖延迟判断（完成即清）。
+        pressProgressAt = if (complete) 0L else now
 
         cancelAutoScreenOff()
         // While the carousel runs the media timer owns dim and sleep. Re-arming the lock
@@ -2254,6 +2742,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         pressDotsShown = false
         pressDotsCount = 0
         pressCounter.reset()
+        pressProgressAt = 0L
         startTripleClipId = null
         pendingLaunchClip = null
         mainHandler.removeCallbacks(launchConfirmRun)
@@ -2282,7 +2771,9 @@ class UnlockAccessibilityService : AccessibilityService() {
         pressCounter.reset()
         startTripleClipId = null
         refreshLaunchVisual()
-        val complete = iconPressCounter.recordPress(ICON_PRESS_KEY, SystemClock.elapsedRealtime())
+        val iconNow = SystemClock.elapsedRealtime()
+        val complete = iconPressCounter.recordPress(ICON_PRESS_KEY, iconNow)
+        iconPressProgressAt = if (complete) 0L else iconNow
         cancelAutoScreenOff()
         if (!mediaActive) scheduleAutoScreenOff()
         updateProgress()
@@ -2582,6 +3073,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         if (unlockPending) return
         mainHandler.removeCallbacks(resetIconPresses)
         iconPressCounter.reset()
+        iconPressProgressAt = 0L
         updateProgress()
         refreshLaunchVisual()
     }
@@ -2686,6 +3178,11 @@ class UnlockAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(autoScreenOff)
         if (screenOffFadePending) {
             screenOffFadePending = false
+            // ID-176: cancel() runs the ViewPropertyAnimator end action too; invalidate the
+            // generation first and drop the black film so an interrupted fade never sleeps.
+            autoOffFadeGuard.cancel()
+            lockScrimView?.animate()?.cancel()
+            lockScrimView?.alpha = 0f
             lockContentView?.animate()?.cancel()
             lockContentView?.alpha = 1f
         }
@@ -2708,11 +3205,19 @@ class UnlockAccessibilityService : AccessibilityService() {
         // Cover the screen with the black film instead of fading the content out. Fading the
         // content exposed the wallpaper for one frame right before the panel went dark.
         screenOffFadePending = true
+        autoOffFadeGuard.cancel()
         scrim.animate().cancel()
+        val fadeToken = autoOffFadeGuard.begin()
         scrim.animate()
             .alpha(1f)
             .setDuration(FADE_OUT_MS)
             .withEndAction {
+                // ID-176: ViewPropertyAnimator runs the end action on cancel as well; only the
+                // live fade generation may take the panel to sleep.
+                if (!screenOffFadePending || !autoOffFadeGuard.isCurrent(fadeToken)) {
+                    return@withEndAction
+                }
+                autoOffFadeGuard.cancel()
                 screenOffFadePending = false
                 if (!lockCycleState.isLocked || !isScreenInteractive()) return@withEndAction
                 // Switch the cover on only once the fade has finished, so the fade stays visible and
@@ -2767,6 +3272,28 @@ class UnlockAccessibilityService : AccessibilityService() {
             applyBatteryState(stickyIntent)
         } else {
             batteryCharging = batteryManager?.isCharging == true
+        }
+    }
+
+    /**
+     * WO-07 4.4：USER_UNLOCKED 不带 data，MEDIA_MOUNTED 按 file 方案匹配，必须分两个
+     * IntentFilter 注册（带 data 规则的 filter 匹配不到无 data 的广播）。
+     */
+    private fun registerStorageReceiver() {
+        if (storageReceiverRegistered) return
+        val unlockedFilter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
+        val mountedFilter = IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply { addDataScheme("file") }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(storageReceiver, unlockedFilter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(storageReceiver, mountedFilter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(storageReceiver, unlockedFilter)
+                registerReceiver(storageReceiver, mountedFilter)
+            }
+            storageReceiverRegistered = true
+        } catch (exception: RuntimeException) {
+            Diag.w(TAG, "bg| storage_receiver_failed", exception)
         }
     }
 
@@ -2883,6 +3410,7 @@ class UnlockAccessibilityService : AccessibilityService() {
 
     private fun showLockOverlay(wakeUp: Boolean = false) {
         refreshLockBehavior()
+        ensureBackgroundLoaded()
         Diag.i(TAG, "wake| show_lock wakeUp=" + wakeUp + " exists=" + (lockOverlay != null) +
             " prepared=" + iconPreparedForWake +
             " windowAlpha=" + ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha))
@@ -2997,6 +3525,31 @@ class UnlockAccessibilityService : AccessibilityService() {
         lockContentView?.alpha = 1f
         composeCompleteLockLayers()
         setBackgroundLayerAlpha(1f)
+    }
+
+    /**
+     * WO-11 4.2：解锁打断未完成的揭幕时，若黑封面仍整幅遮盖（alpha≈1 且 blackFraction≈1），
+     * 在封面后把 content/bg/scrim 直接拉齐为完整锁屏——帧在盖后不可见，不产生可见 JUMP；
+     * 随后 startUnlockFadeTail 放盖/淡出的是完整锁屏，不再出现「scrim=0 且 content≈0.05」
+     * 的 GAP。封面已开或半开时不动（拉齐会可见跳变）。
+     */
+    private fun completeRevealUnderClosedCoverForUnlock() {
+        if (!lockRevealInProgress) return
+        val cover = wakeCoverView ?: return
+        if (cover.alpha < 0.99f || cover.blackFraction() < 0.99f) return
+        // flash 守卫的 WALLPAPER_EARLY 只看 bg≥0.90 与唤醒后 elapsed<380ms：本次唤醒还不到
+        // 黑场保持结束+120ms 时（极早的三击打断揭幕）只拉齐内容、不抬背景——内容=1 已使
+        // GAP（max≤0.25）不成立，背景保持原值也不会读出「提前壁纸」。
+        val wakeElapsed = SystemClock.uptimeMillis() - wakeScreenOnUptime
+        val raiseBackground = wakeScreenOnUptime <= 0L || wakeElapsed >= WAKE_BLACK_HOLD_MS + 140L
+        Diag.i(TAG, "unlock| complete_reveal_under_cover content=" + (lockContentView?.alpha ?: 0f) +
+            " bg=" + backgroundLayerAlpha() + " cover=" + cover.progress +
+            " raise_bg=" + raiseBackground + " wake_elapsed=" + wakeElapsed)
+        lockScrimView?.animate()?.cancel()
+        lockScrimView?.alpha = 0f
+        lockContentView?.alpha = 1f
+        composeCompleteLockLayers()
+        if (raiseBackground) setBackgroundLayerAlpha(1f)
     }
 
     private fun resetRevealAnimationState() {
@@ -3582,6 +4135,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
 
         screenOffFadePending = false
+        autoOffFadeGuard.cancel()
         val previousAnimator = revealTimelineAnimator
         revealTimelineAnimator = null
         previousAnimator?.cancel()
@@ -5437,7 +5991,12 @@ class UnlockAccessibilityService : AccessibilityService() {
         image.animate().cancel()
         val windowHidden =
             ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha ?: 0f) < 0.99f
-        if (windowHidden || !isScreenInteractive() || iconPreparedForWake) {
+        // WO-07 4.5/4.4：亮屏黑压场（scrim 不透明）期间迟到的解码不得把背景层提前顶到 α=1。
+        // 重启首启 connect-awake 冷进程实测：背景图在黑压场第 63ms 解码完成，背景层变 1.0，
+        // 虽被黑幕盖住看不见，flash 判据仍记 WALLPAPER_EARLY → verdict=FAIL。背景层交给随后的
+        // 揭幕动画从 0 拉起。
+        val scrimUp = (lockScrimView?.alpha ?: 0f) >= 0.99f
+        if (windowHidden || !isScreenInteractive() || iconPreparedForWake || scrimUp) {
             // A late decode while the overlay is still hidden (prebuilt during service startup)
             // or the icon-only wake frame is prepared must not commit a bright wallpaper buffer.
             image.alpha = 0f
@@ -5509,11 +6068,21 @@ class UnlockAccessibilityService : AccessibilityService() {
         )
         val backgroundUri = appearance.backgroundImageUri
         if (backgroundUri != null) {
+            clearPendingBackground()
             val backgroundImage = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 alpha = 0f
             }
+            // WO-04 缺口2: 解码回调若早于视图 attach，先暂存；首次 traversal 挂上窗口时
+            // 校验身份与 URI 后上屏，不再把位图丢掉。
+            backgroundImage.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {
+                    applyPendingBackground(view as ImageView)
+                }
+
+                override fun onViewDetachedFromWindow(view: View) {}
+            })
             root.addView(backgroundImage, backgroundParams)
             lockBackgroundImageView = backgroundImage
             val cached = LockBackgroundImageCache.get(backgroundUri)
@@ -5523,6 +6092,7 @@ class UnlockAccessibilityService : AccessibilityService() {
                 loadBackgroundImageAsync(backgroundUri, backgroundImage)
             }
         } else {
+            clearPendingBackground()
             // Solid colour sits in the same layer slot a background photo uses, so the slow
             // reveal has a real backdrop layer to fade in at the wallpaper stage. Root stays black.
             val solidBackground = View(this).apply {
@@ -5905,6 +6475,10 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
 
     private fun loadBackgroundImageAsync(uri: String, imageView: ImageView) {
+        if (backgroundLoadInFlightUri == uri && backgroundLoadInFlightView === imageView) return
+        backgroundLoadInFlightUri = uri
+        backgroundLoadInFlightView = imageView
+        backgroundLoadRetry.beginAttempt(uri)
         val metrics = resources.displayMetrics
         // 1.9.8 cold-start: share the cache's in-flight request instead of starting a second
         // decode thread. The service's startup preload and this overlay rebuild call the same URI.
@@ -5915,17 +6489,109 @@ class UnlockAccessibilityService : AccessibilityService() {
             metrics.heightPixels,
             blocking = false,
         ) { bitmap ->
-            if (bitmap != null) {
-                mainHandler.post {
-                    if (lockBackgroundImageView !== imageView) return@post
-                    val selectedUri = LockAppearanceSettings.load(this).backgroundImageUri
-                    if (selectedUri == uri && imageView.isAttachedToWindow) {
-                        imageView.setImageBitmap(bitmap)
-                        fadeInLockBackground()
-                    }
+            mainHandler.post {
+                if (backgroundLoadInFlightUri == uri && backgroundLoadInFlightView === imageView) {
+                    backgroundLoadInFlightUri = null
+                    backgroundLoadInFlightView = null
+                }
+                if (bitmap == null) {
+                    // WO-07 4.4（ID-190）：失败不能再静默丢弃（重启首启时外置存储未挂载）。
+                    onBackgroundLoadFailed(uri, imageView)
+                    return@post
+                }
+                if (lockBackgroundImageView !== imageView) return@post
+                val selectedUri = LockAppearanceSettings.load(this).backgroundImageUri
+                if (selectedUri != uri) return@post
+                if (imageView.isAttachedToWindow) {
+                    imageView.setImageBitmap(bitmap)
+                    fadeInLockBackground()
+                    onBackgroundLoadApplied(attached = true)
+                } else {
+                    // WO-04 缺口2: 冷启动解码可能先于首次 traversal 完成。旧代码在
+                    // isAttachedToWindow=false 时把结果丢掉且不重试，整次唤醒只剩黑底
+                    // （S4b 冷绑定 lock_frames=0）。暂存，等 attach 回调校验后再上屏。
+                    pendingBackgroundView = imageView
+                    pendingBackgroundUri = uri
+                    pendingBackgroundBitmap = bitmap
+                    onBackgroundLoadApplied(attached = false)
+                    Diag.i(TAG, "bg| pending_deferred attached=false")
                 }
             }
         }
+    }
+
+    /**
+     * WO-07 4.4（ID-190）：背景图解码失败（典型为重启后首次绑定早于外置存储挂载）按退避
+     * 自动重试；预算耗尽后停手，下一次亮/熄屏、存储就绪事件或新 URI 都会重新获得预算。
+     */
+    private fun onBackgroundLoadFailed(uri: String, imageView: ImageView) {
+        if (lockBackgroundImageView !== imageView) return
+        if (LockAppearanceSettings.load(this).backgroundImageUri != uri) return
+        val delay = backgroundLoadRetry.nextRetryDelayMs()
+        if (delay < 0L) {
+            Diag.w(TAG, "bg| load_failed attempt=" + backgroundLoadRetry.attempt + " give_up=true")
+            return
+        }
+        Diag.w(TAG, "bg| load_failed attempt=" + backgroundLoadRetry.attempt + " retry_in=" + delay)
+        mainHandler.removeCallbacks(backgroundLoadRetryRunnable)
+        mainHandler.postDelayed(backgroundLoadRetryRunnable, delay)
+    }
+
+    private fun onBackgroundLoadApplied(attached: Boolean) {
+        val attempt = backgroundLoadRetry.attempt
+        backgroundLoadRetry.onSuccess()
+        mainHandler.removeCallbacks(backgroundLoadRetryRunnable)
+        Diag.i(TAG, "bg| loaded attached=" + attached + " attempt=" + attempt)
+    }
+
+    private fun retryBackgroundLoad() {
+        val uri = LockAppearanceSettings.load(this).backgroundImageUri ?: return
+        val view = lockBackgroundImageView ?: return
+        if (view.drawable != null) return
+        if (backgroundLoadInFlightUri == uri && backgroundLoadInFlightView === view) return
+        Diag.i(TAG, "bg| retry attempt=" + backgroundLoadRetry.attempt)
+        loadBackgroundImageAsync(uri, view)
+    }
+
+    /**
+     * WO-07 4.4：背景图未上屏时补一次加载（亮/熄屏、揭幕、存储就绪时调用）。已有图、
+     * 已暂存或请求在途都直接返回；可反复调用，不会叠请求。
+     */
+    private fun ensureBackgroundLoaded() {
+        val uri = LockAppearanceSettings.load(this).backgroundImageUri ?: return
+        val view = lockBackgroundImageView ?: return
+        if (view.drawable != null) return
+        if (pendingBackgroundView === view &&
+            pendingBackgroundUri == uri &&
+            pendingBackgroundBitmap != null
+        ) {
+            return
+        }
+        if (backgroundLoadInFlightUri == uri && backgroundLoadInFlightView === view) return
+        loadBackgroundImageAsync(uri, view)
+    }
+
+    /** WO-04 缺口2：视图挂上窗口后应用暂存的背景位图（视图身份 / URI 任一不符即丢弃）。 */
+    private fun applyPendingBackground(view: ImageView) {
+        val bitmap = pendingBackgroundBitmap ?: return
+        val uri = pendingBackgroundUri ?: return
+        if (pendingBackgroundView !== view) return
+        clearPendingBackground()
+        if (lockBackgroundImageView !== view) return
+        val selectedUri = LockAppearanceSettings.load(this).backgroundImageUri
+        if (selectedUri != uri) {
+            Diag.i(TAG, "bg| pending_discarded reason=uri_changed")
+            return
+        }
+        view.setImageBitmap(bitmap)
+        fadeInLockBackground()
+        Diag.i(TAG, "bg| pending_applied attached=" + view.isAttachedToWindow)
+    }
+
+    private fun clearPendingBackground() {
+        pendingBackgroundView = null
+        pendingBackgroundUri = null
+        pendingBackgroundBitmap = null
     }
 
     private fun preloadBackgroundImage(blocking: Boolean = false) {
@@ -5953,6 +6619,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         lockStatusBarView = null
         lockBackgroundImageView = null
         lockSolidBackgroundView = null
+        clearPendingBackground()
         progressView = null
         startHintView = null
         lockScrimView = null
@@ -6433,6 +7100,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "TripleUnlock"
         private const val MAX_PRESS_GAP_MS = 1_000L
+        private const val TRIPLE_PRESS_REQUIRED = 3
         private const val REVEAL_CONTENT_FADE_MS = 600L
     private val SLOW_REVEAL_TIMING = RevealTiming(600L, 450L, 400L, 400L, 500L, 1500L)
         // 1.9.9 (ID-122): lockText(shadow = true) reserves enough padding inside the text view
@@ -6464,6 +7132,18 @@ class UnlockAccessibilityService : AccessibilityService() {
         // R2 §8.4 过渡垫：保持锁屏原画面直到 RetroArch 真实首帧出来，再开始 150ms 淡出。
         private const val LAUNCH_UNLOCK_DELAY_MS = 1_100L
         private const val UNLOCK_FADE_OUT_MS = 150L
+        // WO-07 4.2：总淡出时长仍是 UNLOCK_FADE_OUT_MS，拆成「可中止段」（100ms，曲线
+        // fraction 0→0.5，窗口 alpha 1.0→UNLOCK_FADE_FLOOR 即提交解锁）与「收尾段」（50ms，
+        // fraction 0.5→1，淡到 0）。两段各取同一条 AccDecel 曲线的一半，合计仍是 150ms 从
+        // 全不透明淡到全透明。可中止段守住 ≥0.5：面板在淡出中变暗时合成器会冻住最后一帧，
+        // α 掉到键卫占优区（≲0.34）即露键卫（S2b-d0.38、S2c r2）。
+        private const val UNLOCK_FADE_FLOOR = 0.5f
+        private const val UNLOCK_FADE_ABORT_FRACTION = 0.5f
+        private const val UNLOCK_FADE_TAIL_START_FRACTION = 0.5f
+        private const val UNLOCK_FADE_ABORT_MS = 100L
+        private const val UNLOCK_FADE_TAIL_MS = UNLOCK_FADE_OUT_MS - UNLOCK_FADE_ABORT_MS
+        // WO-04 缺口1：解锁窗口内后台采样面板交互态的间隔（只覆盖 pending 期间）。
+        private const val UNLOCK_PANEL_WATCH_POLL_MS = 20L
         // 1.7.6 (ID-060): a pending unlock older than this lost its fade; the next press ages it
         // out instead of being swallowed.
         private const val UNLOCK_PENDING_MAX_MS = 3_000L
@@ -6474,6 +7154,8 @@ class UnlockAccessibilityService : AccessibilityService() {
     // Deadline for the first-frame gate on the ramp. Past this the panel is released anyway: a
     // black screen is worse than a possible stale frame, and the guard reports the case.
     private const val WAKE_BRIGHTNESS_FIRST_FRAME_MAX_MS = 640L
+        // ID-177：首帧指标探针的上限；到点未出现不透明画面就打一条 deadline 后停止。
+        private const val FIRST_FRAME_PROBE_MAX_MS = 3_000L
         // 1.9.8 cold-start: 2 full Choreographer frames (callback runs before traversal) once the
         // overlay is attached/laid out before handing the panel brightness back.
         private const val WAKE_RAMP_READY_FRAMES = 2
@@ -6552,6 +7234,8 @@ private const val FLASH_TRACE_SEPARATOR = "||"
         // long without the SCREEN_OFF receiver cancelling it.
         private const val WAKE_COVER_INACTIVE_MAX_MS = 2_000L
         private const val WAKE_COVER_FORCE_MS = 1_200L
+        // WO-07 4.3：三击进行中把己超时的强制揭盖最多再拖这么久（按键超时 reset 会自动放行）。
+        private const val WAKE_COVER_PRESS_DEFER_MAX_MS = 1_500L
         // Stale-token heal: up to six re-adds per wake (120/240/.../720 ms), and at most twelve
         // 220 ms postponements of the CRT open (≈2.6 s) before the cover is opened regardless.
         private const val LOCK_OVERLAY_ADD_RETRY_MAX = 6

@@ -11,9 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import com.dongdong.unlock.Diag
 import com.dongdong.unlock.LockAppearance
 import com.dongdong.unlock.LockAppearanceSettings
 import com.dongdong.unlock.LockBehaviorSettings
@@ -39,6 +43,9 @@ class ComposeSettingsActivity : ComponentActivity() {
     private lateinit var onboarding: OnboardingController
     private var pendingBackup: SettingsBackup.BackgroundBlob? = null
     private var pendingMediaTarget: String = MediaLibrary.LIBRARY_ESDE
+    // debug-only 深链（ID-198）：非 debuggable 包这两个值永远是 null / 0，不读 intent、不改行为。
+    private val deepLinkTarget = mutableStateOf<DebugDeepLink.Goto?>(null)
+    private var deepLinkSerial by mutableIntStateOf(0)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLanguage.wrap(newBase))
@@ -46,6 +53,7 @@ class ComposeSettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) applyDebugIntent(intent)
         applyHighRefreshRate()
         appearanceState = mutableStateOf(LockAppearanceSettings.load(this))
         onboarding = OnboardingController(this)
@@ -92,6 +100,9 @@ class ComposeSettingsActivity : ComponentActivity() {
                                 onAppearanceReload = {
                                     appearanceState.value = LockAppearanceSettings.load(this@ComposeSettingsActivity)
                                 },
+                                initialTab = deepLinkTarget.value?.tab ?: SettingsTab.APPEARANCE,
+                                debugGoto = deepLinkTarget.value,
+                                debugGotoSerial = deepLinkSerial,
                             )
                             OnboardingOverlay(
                                 controller = onboarding,
@@ -110,6 +121,43 @@ class ComposeSettingsActivity : ComponentActivity() {
         super.onResume()
         // 从系统无障碍设置返回时服务可能刚开，重读一次状态。
         onboarding.refresh()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyDebugIntent(intent)
+    }
+
+    /**
+     * debug-only 深链（ID-198）：只在 debuggable 包生效；正式包 / 非调试包直接返回，不读 extra。
+     *   --es dd_goto <设置条目 key>：切到所在 Tab 并把对应卡片滚进视口（映射见 [DebugDeepLink]）
+     *   --ez dd_diag true|false   ：切「记录诊断日志」开关并轻提示
+     */
+    private fun applyDebugIntent(intent: Intent?) {
+        if (intent == null) return
+        if (!DebugDeepLink.isDebuggable(applicationInfo.flags)) return
+        val gotoKey = intent.getStringExtra(DebugDeepLink.EXTRA_GOTO)
+        val diag = if (intent.hasExtra(DebugDeepLink.EXTRA_DIAG)) {
+            intent.getBooleanExtra(DebugDeepLink.EXTRA_DIAG, false)
+        } else {
+            null
+        }
+        if (gotoKey.isNullOrBlank() && diag == null) return
+        // debug 包里服务没开时 Diag 还没 install；先装上，深链的 diag 日志才落得出来
+        Diag.install(this)
+        Diag.i("deeplink", "apply goto=${gotoKey.orEmpty()} diag=$diag")
+        if (!gotoKey.isNullOrBlank()) {
+            val target = DebugDeepLink.resolveGoto(gotoKey)
+            if (target != null) {
+                deepLinkTarget.value = target
+                deepLinkSerial++
+            }
+        }
+        if (diag != null) {
+            Diag.setEnabled(this, diag)
+            lightToastDone(R.string.log_enabled_title)
+        }
     }
 
     /**

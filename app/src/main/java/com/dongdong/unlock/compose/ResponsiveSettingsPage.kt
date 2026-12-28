@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -35,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +67,7 @@ internal class SettingsBlock(
  * columns; each row uses IntrinsicSize.Min + fillMaxHeight so the cards in one
  * row end up the same height even when their bodies differ.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ResponsiveSettingsPage(
     title: String,
@@ -71,10 +76,40 @@ internal fun ResponsiveSettingsPage(
     blocks: List<SettingsBlock>,
     header: (@Composable () -> Unit)? = null,
     animateChanges: Boolean = false,
+    // debug-only 深链（ID-198）：非 null 时用一次 LaunchedEffect 把对应 SettingsBlock 滚进视口，
+    // 滚完回调 onScrollToBlockDone 让上层清掉这个 key。正常打开页面时为 null，不挂协程、不读状态。
+    scrollToBlockKey: String? = null,
+    onScrollToBlockDone: () -> Unit = {},
 ) {
     val colors = LocalDongDongColors.current
     val rows = rememberPackedRows(blocks, spec.columns)
     val listState = rememberLazyListState()
+    // 媒体页（animateChanges）把整页卡片放在同一个 LazyColumn item 的 AnimatedContent 里，没有行号可滚，
+    // 只能让目标卡自己登记 BringIntoViewRequester，再请 LazyColumn 把它滚进来。
+    val bringRequesters = remember { mutableMapOf<String, BringIntoViewRequester>() }
+    if (scrollToBlockKey != null) {
+        LaunchedEffect(scrollToBlockKey) {
+            val key = scrollToBlockKey
+            com.dongdong.unlock.Diag.i("deeplink", "scroll key=$key blocks=${blocks.joinToString("|") { it.key }}")
+            if (blocks.any { it.key == key }) {
+                if (!animateChanges) {
+                    val rowIndex = rows.indexOfFirst { row -> row.any { it.key == key } }
+                    // +1：LazyColumn 第 0 项是 page-header
+                    if (rowIndex >= 0) listState.scrollToItem(rowIndex + 1)
+                } else {
+                    var tries = 0
+                    while (bringRequesters[key] == null && tries < 10) {
+                        withFrameNanos { }
+                        tries++
+                    }
+                    // 等这一帧的测量/布局把节点挂上，再请求滚进视口
+                    withFrameNanos { }
+                    runCatching { bringRequesters[key]?.bringIntoView() }
+                }
+            }
+            onScrollToBlockDone()
+        }
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val portrait = maxHeight > maxWidth || maxWidth < 600.dp
         LazyColumn(
@@ -192,7 +227,8 @@ internal fun ResponsiveSettingsPage(
                                         translationY = rowOffset.toPx()
                                     },
                                 ) {
-                                    SettingsRow(row, spec)
+                                    // 仅深链定位期间才挂 BringIntoViewRequester；平时媒体页不多挂任何节点
+                                    SettingsRow(row, spec, if (scrollToBlockKey != null) bringRequesters else null)
                                 }
                             }
                         }
@@ -203,10 +239,12 @@ internal fun ResponsiveSettingsPage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SettingsRow(
     row: List<SettingsBlock>,
     spec: ComposeLayoutSpec,
+    bringRequesters: MutableMap<String, BringIntoViewRequester>? = null,
 ) {
     // 2026-12-15 夜间自查（477V 四角卡底部约 157dp 空白）：同一行有多张卡时才需要
     // IntrinsicSize.Min + fillMaxHeight 拉齐高度；独占一行的卡（如 span=2 的四角卡）
@@ -220,10 +258,18 @@ private fun SettingsRow(
         horizontalArrangement = Arrangement.spacedBy(spec.spacingDp.dp),
     ) {
         row.forEach { block ->
+            val requester = if (bringRequesters != null) {
+                remember(bringRequesters, block.key) {
+                    BringIntoViewRequester().also { bringRequesters[block.key] = it }
+                }
+            } else {
+                null
+            }
             Box(
                 modifier = Modifier
                     .weight(block.span.toFloat())
-                    .then(if (solo) Modifier else Modifier.fillMaxHeight()),
+                    .then(if (solo) Modifier else Modifier.fillMaxHeight())
+                    .then(if (requester != null) Modifier.bringIntoViewRequester(requester) else Modifier),
             ) {
                 CompositionLocalProvider(LocalSettingCardFillHeight provides !solo) {
                     block.content()

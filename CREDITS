@@ -47,6 +47,13 @@
          与向导浮层化、四页字号统一、媒体页三卡重排、锁屏文字阴影修复、
          死代码清理、正式签名发布与多设备适配验收
 
+  2.0.2 新增 / 调整（2026-12-27）：
+         · 公开 README 新增「锁屏轮播演示」动图（MORDOBOY GBA / Super Tilt Bro. /
+           Miniplanets 真机实拍）与 lock.png 锁屏演示画面；licenses/ 附许可原文
+         · 致谢加入 dobzpoq（Bilibili UP 主，Kpa 系列开源作品）与 coconomo（硬件支持和投喂）
+         · 演示素材改用 RetroArch 原始像素输出（关闭着色器 / 平滑）重新实拍；
+           锁屏四角补上各游戏 Logo（来源与修改见下方「演示素材 / Demo assets」）
+
   2.0.1 新增 / 调整（2026-12-27）：
          · 媒体预设默认值：视频音量默认 25%（原 0%），视频等比例播放
            默认开启（原关闭）；仅影响未设置过该项的新装 / 清数据
@@ -75,32 +82,43 @@
   仅用于本地功能验证，不随本项目分发。
 
 演示素材 / Demo assets
-  本项目后续的演示与功能展示（README 配图、动图及功能演示）使用以下开源自制
-  游戏画面；画面为在设备锁屏上实拍后裁剪 / 缩放 / 拼接，仅用于展示本应用功能，
-  与原作者无隶属或背书关系；游戏本体不随本项目分发。
+  锁屏轮播演示（docs/media/carousel-demo.gif / .mp4）与 screenshots/lock.png 中的
+  游戏画面来自以下开源自制游戏；画面为游戏原始像素在设备上以最近邻放大（无
+  着色器 / 平滑滤镜）后、在锁屏界面实拍，仅用于展示本应用功能，与原作者无隶属
+  或背书关系；游戏本体不随本项目分发：
 
   · MORDOBOY GBA — © 2026 lipucka
     代码 MIT License；美术 / 音乐 / 音效 CC BY 4.0
     来源：https://codeberg.org/lipucka/MORDOBOY-GBA （v1.05）
     素材署名：МОРДОБОЙ assets by lipucka are licensed under CC BY 4.0.
     Source: https://codeberg.org/lipucka/MORDOBOY-GBA
-    许可：https://creativecommons.org/licenses/by/4.0/
+    修改：游戏画面为 240×160 原始像素最近邻放大；无裁剪
+    Logo：官方仓库 graphics/title_letters.bmp（「МОРДОБОЙ」字标，96×32）
+          https://codeberg.org/lipucka/MORDOBOY-GBA/src/branch/main/graphics/title_letters.bmp
+          修改：去底色转透明 PNG、最近邻放大至 462×154（CC BY 4.0，美术素材）
+    许可：docs/licenses/CC-BY-4.0.txt（https://creativecommons.org/licenses/by/4.0/）
+    字体：Public Pixel（GGBotNet）、Cyrillic Pixel-7，仅随 ROM 画面出现
 
   · Super Tilt Bro. — © sgadrat
     WTFPL v2
     来源：https://github.com/sgadrat/super-tilt-bro （v2.6, 2026-01-31）
-    许可：http://www.wtfpl.net/txt/copying/
+    修改：游戏画面为 256×240 原始像素最近邻放大；无裁剪
+    Logo：官网 https://www.super-tilt-bro.com/ 的 Logo 图
+          https://www.super-tilt-bro.com/imgs/logo_flat.png（1044×140，原作者发布）
+          修改：等比缩放为 469×63 透明 PNG
+    许可：docs/licenses/WTFPL.txt（http://www.wtfpl.net/txt/copying/）
 
   · Miniplanets — © 2016, 2022 Javier Degirolmo (Sik)
     zlib License
     来源：https://github.com/sikthehedgehog/miniplanets （REMIX REV04）
-    许可：https://opensource.org/license/zlib
-
-  · Unarmed — © Ties Stuij
-    GPLv3（音效 CC0 / CC BY 3.0 / CC BY 4.0；字体 Boxy Bold CC0）
-    来源：https://github.com/stuij/unarmed
-    许可：https://www.gnu.org/licenses/gpl-3.0.html
+    修改：游戏画面为 320×224 原始像素最近邻放大；无裁剪
+    Logo：官方仓库 src-data/title/miniplanets.png 的彩色字母图块拼成「MINIPLANETS」
+          字标（https://github.com/sikthehedgehog/miniplanets/blob/master/src-data/title/miniplanets.png）
+          修改：按原游戏字标顺序拼合、去底色转透明 PNG、最近邻放大至 469×43
+    许可：docs/licenses/zlib.txt
 
 致敬
   感谢冬冬小盆友的鼎力支持
   感谢 Moo_ningning 的支持
+  感谢 Bilibili UP 主 dobzpoq 的 Kpa 系列开源作品（KpaHome / Kpalock / Kpalog / KpaShots / KpaCapture），为咚咚解锁的防闪与时序加固提供参考与启发。
+  感谢 coconomo 的硬件支持和投喂。

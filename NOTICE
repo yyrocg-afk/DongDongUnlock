@@ -30,9 +30,11 @@ DongDongUnlock（咚咚解锁）— NOTICE
   开发与测试期间使用的游戏媒体素材（封面、logo、视频）来自用户本机的
   ES-DE downloaded_media 与 天马G 整合包，仅用于本地测试，不随本项目分发。
   这些素材的版权属于各自的权利人。
-  后续公开 README 与功能演示使用的开源自制游戏画面（MORDOBOY GBA /
-  Super Tilt Bro. / Miniplanets / Unarmed）来自各自作者，按其许可署名使用，
-  不随本项目分发；详见 CREDITS「演示素材 / Demo assets」段。
+  公开 README 的锁屏轮播演示（docs/media/carousel-demo.gif / .mp4）与演示截图
+  使用的开源自制游戏画面（MORDOBOY GBA / Super Tilt Bro. / Miniplanets），以及
+  演示画面角落里使用的同款游戏 Logo，均来自各自作者，按其许可署名使用（署名、
+  Logo 来源与许可原文见 CREDITS「演示素材 / Demo assets」与 docs/licenses/），
+  不随本项目分发。
 
 运行时依赖 / Runtime dependencies
   除 AndroidX Media3（androidx.media3:media3-exoplayer，Apache License 2.0）外，

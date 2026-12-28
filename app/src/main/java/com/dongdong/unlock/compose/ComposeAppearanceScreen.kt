@@ -88,6 +88,8 @@ internal fun AppearanceScreen(
     spec: ComposeLayoutSpec,
     showPreview: Boolean = true,
     onCustomBackgroundColor: (Int) -> Unit = onBackgroundColor,
+    scrollToBlockKey: String? = null,
+    onScrollToBlockDone: () -> Unit = {},
 ) {
     var confirmReset by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -133,6 +135,8 @@ internal fun AppearanceScreen(
                 DotCard(appearance = appearance, onUpdate = onUpdate)
             },
         ),
+        scrollToBlockKey = scrollToBlockKey,
+        onScrollToBlockDone = onScrollToBlockDone,
     )
     if (confirmReset) {
         AlertDialog(

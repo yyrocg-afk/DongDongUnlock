@@ -90,6 +90,8 @@ internal fun RegistryPage(
     onExportDiagnostics: () -> Unit,
     previewMediaRoot: String? = null,
     previewTianmaRoot: String? = null,
+    scrollToBlockKey: String? = null,
+    onScrollToBlockDone: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(initialState) }
@@ -153,6 +155,8 @@ internal fun RegistryPage(
                 }
             },
             animateChanges = scope == RegistryScope.MEDIA,
+            scrollToBlockKey = scrollToBlockKey,
+            onScrollToBlockDone = onScrollToBlockDone,
         )
     }
 }
@@ -785,7 +789,7 @@ private fun AboutBlock(context: Context) {
     val version = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "2.0.1"
+        }.getOrNull() ?: "2.0.2"
     }
     Text(
         text = stringResource(R.string.about_version, version),
