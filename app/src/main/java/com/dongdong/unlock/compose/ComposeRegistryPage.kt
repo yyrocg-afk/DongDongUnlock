@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -95,10 +96,13 @@ internal fun RegistryPage(
 ) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(initialState) }
+    // ID-196：高级页的开关值不在 SettingsState 里（各自读 prefs），写盘后 state 常是等值实例；
+    // 用一次递增版本让 values 快照重建一次，开关才会立即跟着 prefs 翻转（仍是每写一次读一次）。
+    var reloadVersion by remember { mutableIntStateOf(0) }
     // P-01 a: one snapshot per state, so scrolling never hits SharedPreferences from
     // each row's composition. A write updates only the touched key, then reloads the
     // one preference file that owns the page (not all three).
-    val values: Map<String, Any?> = remember(state) {
+    val values: Map<String, Any?> = remember(state, reloadVersion) {
         buildMap {
             sections.forEach { section ->
                 section.groups.forEach { group ->
@@ -120,8 +124,18 @@ internal fun RegistryPage(
                 ),
             )
             RegistryScope.BEHAVIOR -> state.copy(behavior = LockBehaviorSettings.load(context))
-            RegistryScope.ADVANCED -> state
+            // ID-196：高级页的「三击 START 启动游戏」取自 state.media，其余开关（交换 AB /
+            // 诊断日志 / 彩蛋）由 item.read 直接读 prefs；重读 media + 递增 reloadVersion，
+            // 让 values 重建一次，UI 与 prefs 立即一致。
+            RegistryScope.ADVANCED -> state.copy(
+                media = MediaScreensaverSettingsStore.load(
+                    context,
+                    previewMediaRoot,
+                    previewTianmaRoot,
+                ),
+            )
         }
+        reloadVersion++
         onStateChange(state)
     }
     val visibleSections = sections.filter { it.visibleWhen(state) }
@@ -646,7 +660,10 @@ private fun ServiceButtons(context: Context) {
         SystemIntegrationStatus.batteryHint(isIgnoringBatteryOptimizations(context))
     }
     val lockHint = remember(tick) {
-        SystemIntegrationStatus.lockScreenHint(isDeviceSecure(context))
+        SystemIntegrationStatus.lockScreenHint(
+            isDeviceSecure(context),
+            isLockScreenDisabled(),
+        )
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // 1.9.8（高级页重构）：三行是整行条目（整行可点、整行可聚焦、右端带 ›）；
@@ -782,6 +799,46 @@ private fun isDeviceSecure(context: Context): Boolean? = runCatching {
     keyguard?.isDeviceSecure()
 }.getOrNull()
 
+/**
+ * 系统锁屏是否已禁用（滑动锁屏关闭，与 `locksettings get-disabled` 同一判据）。
+ *
+ * KeyguardManager 只回答「有没有安全锁」，区分不出滑动锁屏开关。唯一可靠的判据是系统
+ * lock_settings 服务的 ILockSettings.getBoolean("lockscreen.disabled", false, 0)
+ * （LockPatternUtils.isLockScreenDisabled 走同一路径）。逐机静态核对 + 实测：
+ * - Android 12（SDK 31，KPA / KPA2 实测）：hiddenapi 为 unsupported，SELinux 允许
+ *   untrusted_app find lock_settings_service，服务端 checkReadPermission 只拦通讯录 /
+ *   密码类键，lockscreen.disabled 可读。
+ * - Android 10（SDK 29，一加3）：SELinux 拒绝 untrusted_app find lock_settings_service
+ *   （avc denied），getService 直接返回 null，binder 拿不到；代理方法也是 max-target-o。
+ * - Android 14（SDK 34，477V / vivo）：代理方法为 max-target-o 反射被拒；服务端
+ *   checkDatabaseReadPermission 要求 ACCESS_KEYGUARD_SECURE_STORAGE（signature|privileged），
+ *   即便改用原始 IBinder.transact 也会 SecurityException。
+ * 因此只在 Android 12（SDK 31..32）探测，其余版本直接返回 null，避免刷无谓的隐藏 API /
+ * SELinux 拒绝日志。Settings.Secure 的 lockscreen.disabled 实测不随 `locksettings
+ * set-disabled` 更新（477V / 一加3 切 false 后仍为 1，KPA2 恒 0），任何版本都不能当判据。
+ * 读不到返回 null，由调用方显示「无法确认」，不猜。
+ */
+@SuppressLint("PrivateApi")
+private fun isLockScreenDisabled(): Boolean? {
+    if (Build.VERSION.SDK_INT !in 31..32) return null
+    return runCatching {
+        val binder = Class.forName("android.os.ServiceManager")
+            .getMethod("getService", String::class.java)
+            .invoke(null, "lock_settings") as? android.os.IBinder ?: return null
+        val lockSettings = Class.forName("com.android.internal.widget.ILockSettings\$Stub")
+            .getMethod("asInterface", android.os.IBinder::class.java)
+            .invoke(null, binder) ?: return null
+        lockSettings.javaClass
+            .getMethod(
+                "getBoolean",
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+            .invoke(lockSettings, "lockscreen.disabled", false, 0) as? Boolean
+    }.getOrNull()
+}
+
 @Composable
 private fun AboutBlock(context: Context) {
     val colors = LocalDongDongColors.current
@@ -789,7 +846,7 @@ private fun AboutBlock(context: Context) {
     val version = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "2.0.2"
+        }.getOrNull() ?: "2.0.3"
     }
     Text(
         text = stringResource(R.string.about_version, version),

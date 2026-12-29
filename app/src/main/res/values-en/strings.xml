@@ -311,7 +311,8 @@
     <string name="system_integration_battery_off">Not allowed</string>
     <string name="system_integration_battery_unknown">Unknown</string>
     <string name="system_integration_lock_secure">Secure lock on</string>
-    <string name="system_integration_lock_none">No secure lock</string>
+    <string name="system_integration_lock_disabled">Lock screen off</string>
+    <string name="system_integration_lock_on">Lock screen on</string>
     <string name="system_integration_lock_unknown">Unknown</string>
     <string name="compose_about_privacy_body">Local-first: lock screen and media stay on this device. No uploads.</string>
     <string name="compose_fallback_corners">Cover corners and scale</string>

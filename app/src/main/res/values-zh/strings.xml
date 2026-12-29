@@ -311,7 +311,8 @@
     <string name="system_integration_battery_off">未允许后台运行</string>
     <string name="system_integration_battery_unknown">无法确认</string>
     <string name="system_integration_lock_secure">已设安全锁屏</string>
-    <string name="system_integration_lock_none">未设安全锁屏</string>
+    <string name="system_integration_lock_disabled">系统锁屏已关闭</string>
+    <string name="system_integration_lock_on">系统锁屏未关闭</string>
     <string name="system_integration_lock_unknown">无法确认</string>
     <string name="compose_about_privacy_body">本地优先，不上传数据；锁屏与媒体只在本机处理。</string>
     <string name="compose_fallback_corners">封面圆角与缩放</string>

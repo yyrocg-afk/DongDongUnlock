@@ -134,23 +134,25 @@ class LockTimelineSimulationTest {
     @Test
     fun lateServiceBind_andDarkEnable_hasNoVisibleLeak() {
         // SCREEN_OFF / SCREEN_ON 早于服务连接（接收器未注册，事件丢失）；连接发生在亮屏态：
-        // 此时没有欠下的锁，下一轮休眠 → 唤醒必须干净起锁（首轮唤醒为 coldWake）
+        // WO-02 阶段 A 起无键卫的亮屏绑定同样立刻走 connect_awake 抢先布防（S5 场景一
+        // off0.005/off0.15 同型：连接时屏幕刚亮、系统 ON 广播还没送到），不再等迟到的广播
         val a = LockTimelineSim()
         a.panelOn()
         a.broadcastScreenOff()
         a.broadcastScreenOn()
         a.runTo(100)
         a.connect()
-        assertFalse(a.cycle.isLocked)
-        a.runTo(a.now + 600)
+        assertTrue("亮屏连接应立即布防（无键卫）", a.cycle.isLocked)
+        assertTrue("连接后的首轮布防应标记 coldWake", a.coldWakeObserved)
+        a.runTo(a.now + 1300)
         assertTrue(a.violations.toString(), a.violations.isEmpty())
+        a.assertLockVisibleOnScreen("亮屏连接 connect_awake 后")
         a.sleepNow()
         a.runTo(a.now + 300)
         a.wakeNow()
         a.runTo(a.now + 1300)
         assertTrue(a.violations.toString(), a.violations.isEmpty())
-        a.assertLockVisibleOnScreen("late bind 后下一轮休眠唤醒")
-        assertTrue("连接后的首轮唤醒应标记 coldWake", a.coldWakeObserved)
+        a.assertLockVisibleOnScreen("亮屏连接后下一轮休眠唤醒")
 
         // 熄屏期启用（暗态绑定）：连接发生在熄屏期；SCREEN_OFF 广播可能已错过或连接后才到
         for (broadcastOffAfterConnect in booleanArrayOf(false, true)) {
@@ -191,8 +193,8 @@ class LockTimelineSimulationTest {
             }
         }
 
-        // 绑定晚于唤醒（物理边界：连接前本应用没有任何窗口）：连接后当前亮屏不欠锁，
-        // 下一轮休眠/唤醒必须干净
+        // 绑定晚于唤醒（WO-02 阶段 A 的 S5 off0.005/off0.15 同型：连接时屏幕刚亮、ON 广播
+        // 还没送到）：无键卫也立刻 connect_awake 抢先布防，不再等迟到的 ON 广播
         val late = LockTimelineSim()
         late.panelOn()
         late.runTo(50)
@@ -200,15 +202,16 @@ class LockTimelineSimulationTest {
         late.runTo(late.now + 80)
         late.wakeNow()
         late.connect()
-        late.runTo(late.now + 600)
-        assertFalse(late.cycle.isLocked)
+        assertTrue("亮屏 connect 应立即布防", late.cycle.isLocked)
+        late.runTo(late.now + 1300)
         assertTrue(late.violations.toString(), late.violations.isEmpty())
+        late.assertLockVisibleOnScreen("唤醒后绑定的 connect_awake")
         late.sleepNow()
         late.runTo(late.now + 300)
         late.wakeNow()
         late.runTo(late.now + 1300)
         assertTrue(late.violations.toString(), late.violations.isEmpty())
-        late.assertLockVisibleOnScreen("唤醒先于绑定的下一轮")
+        late.assertLockVisibleOnScreen("唤醒后绑定再真休眠唤醒")
     }
 
     @Test
@@ -721,29 +724,23 @@ class LockTimelineSimulationTest {
 
     @Test
     fun lateScreenOffWhileUncovered_recoversFrontAndBlackImmediately_lateOnSkipped() {
-        // (a) 冷绑定 interactive 空档（S4b-t10）：连接时亮屏但键卫不在显，锁屏没布防
-        // （locked=false、windowAlpha=0）；Waking up 后 40–110ms 才到迟到 OFF，ON 还要再等
-        // 50–60ms。旧行为跳过 OFF，这段空档露桌面/键卫（p1 t10 leak 54ms）。现在 OFF 当场 recover。
+        // (a) 冷绑定 interactive 空档（S4b-t10）：WO-02 阶段 A 起亮屏连接（无键卫）已立刻
+        // connect_awake 布防，不再是「未布防空档」——迟到 OFF 走「已布防」跳过，迟到 ON 归
+        // connect_wake 忽略，全程只揭幕一次、无泄露。
         val cold = LockTimelineSim()
         cold.panelOn()
         cold.keyguardShowing = false
         cold.connect()
         cold.runTo(cold.now + 90)
-        assertFalse("冷绑定空档应未锁定", cold.cycle.isLocked)
-        assertEquals(0f, cold.windowAlpha, 0f)
+        assertTrue("亮屏连接应立即锁定布防", cold.cycle.isLocked)
+        assertTrue("窗口应立即不透明：${cold.windowAlpha}", cold.windowAlpha >= 0.999f)
+        assertEquals("封面应压黑", Cover.BLACK, cold.cover)
         val opsBefore = cold.opLog.size
         cold.broadcastScreenOff()
         val recoverOps = cold.opLog.subList(opsBefore, cold.opLog.size)
-        assertTrue(
-            "冷绑定空档的迟到 OFF 应 recover：$recoverOps",
-            recoverOps.any { it.contains("screen_off_recover locked=false") && it.contains("windowAlpha=0.0") },
-        )
-        assertFalse("不得再走旧 skip 分支：$recoverOps", recoverOps.any { it.contains("screen_off_stale_skip") })
-        assertTrue("recover 后应锁定", cold.cycle.isLocked)
-        assertTrue("recover 后窗口应立即不透明：${cold.windowAlpha}", cold.windowAlpha >= 0.999f)
-        assertEquals("recover 后封面应立即压黑", Cover.BLACK, cold.cover)
-        assertTrue("不得重新 attach 窗口（不换窗）", cold.overlayAttached)
-        assertTrue(cold.connectWakeOwnsDisplay)
+        assertTrue("已布防的迟到 OFF 应跳过：$recoverOps", recoverOps.any { it.contains("screen_off_stale_skip") })
+        assertFalse("已布防后不得再走 recover：$recoverOps", recoverOps.any { it.contains("screen_off_recover") })
+        assertTrue("迟到 OFF 被跳过不得清所有权", cold.connectWakeOwnsDisplay)
         cold.runTo(cold.now + 55) // 迟到 ON 约 55ms 后到
         val opsAfterRecover = cold.opLog.size
         cold.broadcastScreenOn()
@@ -753,7 +750,8 @@ class LockTimelineSimulationTest {
         cold.runTo(cold.now + 1300)
         assertEquals("只应揭幕一次", 1, cold.revealStarts)
         assertTrue(cold.violations.toString(), cold.violations.isEmpty())
-        cold.assertLockVisibleOnScreen("冷绑定空档迟到 OFF recover")
+        cold.assertLockVisibleOnScreen("冷绑定连接已布防、迟到广播全忽略")
+        assertTrue("不得重新 attach 窗口（不换窗）", cold.overlayAttached)
 
         // (b) 已解锁后（S2b-d0.50 p1：迟到 ON 晚到 709ms）：recover 已开始揭幕，ON 到时所有权仍在，
         // 直接跳过；不得二次压黑。
@@ -984,17 +982,107 @@ class LockTimelineSimulationTest {
         )
     }
 
+    // ---- WO-02 阶段 A：亮屏连接（无键卫）的 connect_awake 与开机存储未挂载例外 ----
+
     @Test
-    fun connectAwakeWithoutKeyguard_doesNotLock() {
-        // 用户自己在桌面上重新绑定/更新服务时不能突然锁屏（与 4.5 的键卫门控）
+    fun connectAwakeWithoutKeyguard_armsImmediately_andLateScreenOnIgnored() {
+        // desk 口径（locksettings=true，无系统键卫）S5 场景一：服务冷启时屏幕已亮（刚醒/刚亮），
+        // 外部存储已挂载 → 不等迟到的 ON 广播立刻 connect_awake；迟到的 ON 被所有权忽略，
+        // 只揭幕一次
         val sim = LockTimelineSim()
         sim.panelOn()
         sim.keyguardShowing = false
+        sim.storageMounted = true
         sim.connect()
+        assertTrue("亮屏连接应立即锁定布防", sim.cycle.isLocked)
+        assertTrue("窗口应立即不透明：${sim.windowAlpha}", sim.windowAlpha >= 0.999f)
+        assertEquals(Cover.BLACK, sim.cover)
+        assertTrue(sim.connectWakeOwnsDisplay)
+        assertTrue(
+            sim.opLog.toString(),
+            sim.opLog.any { it.endsWith("connect_awake_wake") },
+        )
+        val afterConnect = sim.opLog.size
+        sim.runTo(sim.now + 20)
+        sim.broadcastScreenOn()
+        val dupOps = sim.opLog.subList(afterConnect, sim.opLog.size)
+        assertTrue("迟到 ON 应被忽略：$dupOps", dupOps.any { it.contains("screen_on_dup_skip connect_wake") })
+        assertFalse(dupOps.any { it.endsWith("blackout_frame") })
+        // 同一次亮屏里的迟到 OFF（面板已亮、已布防）跳过且不清所有权
+        val beforeOff = sim.opLog.size
+        sim.broadcastScreenOff()
+        val offOps = sim.opLog.subList(beforeOff, sim.opLog.size)
+        assertTrue("迟到 OFF 应跳过：$offOps", offOps.any { it.contains("screen_off_stale_skip") })
+        sim.runTo(sim.now + 1200)
+        assertEquals("只应揭幕一次", 1, sim.revealStarts)
+        assertTrue(sim.violations.toString(), sim.violations.isEmpty())
+        sim.assertLockVisibleOnScreen("desk 亮屏 connect_awake")
+        // 真熄屏后正常的熄屏→唤醒照旧
+        sim.sleepNow()
+        sim.runTo(sim.now + 300)
+        sim.wakeNow()
+        sim.runTo(sim.now + 1300)
+        assertTrue(sim.violations.toString(), sim.violations.isEmpty())
+        sim.assertLockVisibleOnScreen("desk connect_awake 后真休眠再唤醒")
+    }
+
+    @Test
+    fun connectWhileLitBeforeStorageReadyWithoutKeyguard_doesNotLock() {
+        // 开机自动绑定（desk 口径）：屏幕已亮但外置存储尚未挂载（ID-191 bg| load_failed 特征）
+        // → 不抢盖，保留「开机停在桌面」既有行为；下一轮休眠→唤醒照常起锁
+        val sim = LockTimelineSim()
+        sim.panelOn()
+        sim.keyguardShowing = false
+        sim.storageMounted = false
+        sim.connect()
+        assertFalse("开机存储未就绪时不得抢盖", sim.cycle.isLocked)
+        assertEquals(Cover.NONE, sim.cover)
+        assertFalse(sim.connectWakeOwnsDisplay)
         sim.runTo(sim.now + 400)
         assertFalse(sim.cycle.isLocked)
-        assertEquals(Cover.NONE, sim.cover)
         assertTrue(sim.violations.toString(), sim.violations.isEmpty())
+        sim.sleepNow()
+        sim.runTo(sim.now + 300)
+        sim.wakeNow()
+        sim.runTo(sim.now + 1300)
+        assertTrue(sim.violations.toString(), sim.violations.isEmpty())
+        sim.assertLockVisibleOnScreen("开机停在桌面后首次休眠唤醒")
+    }
+
+    @Test
+    fun connectAwakeThenQuickRealSleepBeforeReveal_recoversOnLateOff() {
+        // WO-02 阶段 A 回归（flashmatrix S4b d=0.10–0.40）：亮屏连接 connect_awake 后 70ms
+        // 就 223 真熄屏、OFF 广播晚到（亮回来后）、随后迟到 ON。黑场里观察到非交互必须记下来，
+        // 迟到 OFF 走重布防（不是 4.5 跳过），否则 ON 被 connect_wake 吞掉、锁屏整轮不出现。
+        val sim = LockTimelineSim()
+        sim.panelOn()
+        sim.keyguardShowing = false
+        sim.storageMounted = true
+        sim.connect()
+        assertTrue(sim.connectWakeOwnsDisplay)
+        assertTrue(sim.opLog.any { it.endsWith("connect_awake_wake") })
+        sim.runTo(sim.now + 70)
+        sim.panelOff()
+        sim.runTo(sim.now + 300)
+        sim.panelOn()
+        sim.runTo(sim.now + 260)
+        assertTrue("黑场里看到非交互应置位：${sim.opLog}", sim.connectWakeSleepObserved)
+        sim.broadcastScreenOff()
+        assertTrue(
+            "迟到 OFF 应走 connect_slept 重布防：${sim.opLog}",
+            sim.opLog.any { it.contains("screen_off_recover_connect_slept") },
+        )
+        assertFalse(
+            "已真睡过不得按 4.5 跳过：${sim.opLog}",
+            sim.opLog.any { it.contains("screen_off_stale_skip") },
+        )
+        val beforeOn = sim.opLog.size
+        sim.broadcastScreenOn()
+        val onOps = sim.opLog.subList(beforeOn, sim.opLog.size)
+        assertTrue("迟到 ON 仍由 connect_wake 跳过：$onOps", onOps.any { it.contains("screen_on_dup_skip connect_wake") })
+        sim.runTo(sim.now + 1300)
+        assertTrue(sim.violations.toString(), sim.violations.isEmpty())
+        sim.assertLockVisibleOnScreen("connect_awake 后立刻真熄屏再唤醒")
     }
 }
 
@@ -1082,6 +1170,8 @@ private class LockTimelineSim {
     var buggyIgnorePressDefer = false   // 4.3：三击进行中仍到点强制揭盖
     // WO-07 4.5：connect 时系统键卫是否在显（模型不区分密码键卫，只看是否在显）
     var keyguardShowing = false
+    // WO-02 阶段 A：connect 时外置存储是否已挂载（开机自动绑定早于挂载 → 不抢盖）
+    var storageMounted = true
     // WO-07 4.3：内容淡入滞后（>0 时内容就绪推迟到 220+stall ms，超过 400ms 预算走强制判断）
     var contentStallMs = 0L
     // WO-11 负向变体：分别关掉 4.2 / 4.3 / 4.4 的修复，证明新断言/不变量有牙齿
@@ -1103,6 +1193,9 @@ private class LockTimelineSim {
         private set
     // WO-07 4.5：连接抢先唤醒已接管本次亮屏，随后到达的 ON 广播忽略
     var connectWakeOwnsDisplay = false
+        private set
+    // WO-02 阶段 A：connect_awake 揭幕途中观察到屏幕转非交互（真熄屏打断），迟到 OFF 不得跳过
+    var connectWakeSleepObserved = false
         private set
 
     var overlayAttached = false
@@ -1227,10 +1320,12 @@ private class LockTimelineSim {
         firstWakeAfterConnect = true
         lockOwed = false
         connectWakeOwnsDisplay = false // 重新绑定先清旧所有权（与生产 onServiceConnected 同构）
-        if (interactive && keyguardShowing) {
-            // WO-07 4.5：连接时屏幕已亮且系统键卫在显 → 立即走同一套安全唤醒布防，
-            // 不等系统迟到的 ACTION_SCREEN_ON 广播（S5 off0.005 实测迟到 ~380ms）。
+        connectWakeSleepObserved = false
+        if (ConnectOcclusionPolicy.shouldArmConnectWake(interactive, keyguardShowing, storageMounted)) {
+            // WO-07 4.5 + WO-02 阶段 A：键卫在显，或亮屏且存储已挂载（非开机自动绑定）→ 立即走
+            // 同一套安全唤醒布防，不等系统迟到的 ACTION_SCREEN_ON 广播。
             connectWakeOwnsDisplay = true
+            connectWakeSleepObserved = false
             logOp("connect_awake_wake")
             wakeFromScreenOn("connect")
         }
@@ -1249,17 +1344,28 @@ private class LockTimelineSim {
             // 才继续跳过；已解锁或锁屏还没布防（冷绑定 interactive 空档）立刻走一次亮屏布防并
             // 记下所有权，随后的迟到 ON 被 connect_wake 跳过、不再二次压黑。
             val lockedCovered = cycle.isLocked && (iconPreparedForWake || windowAlpha >= 0.99f)
+            if (connectWakeOwnsDisplay && connectWakeSleepObserved) {
+                // WO-02 阶段 A：connect_awake 布防后屏幕真睡过一次，迟到 OFF 属于那次真熄屏，
+                // 按 WO-11 4.1 同一套重布防，随后迟到的 ON 仍由 connect_wake 跳过。
+                connectWakeSleepObserved = false
+                logOp("screen_off_recover_connect_slept locked=${cycle.isLocked}")
+                wakeFromScreenOn("late_screen_off")
+                checkInvariants()
+                return
+            }
             if (connectWakeOwnsDisplay || unlockPending || lockedCovered) {
                 logOp("screen_off_stale_skip locked=${cycle.isLocked} pending=$unlockPending prepared=$iconPreparedForWake")
                 return
             }
             logOp("screen_off_recover locked=${cycle.isLocked} pending=$unlockPending prepared=$iconPreparedForWake windowAlpha=$windowAlpha")
             connectWakeOwnsDisplay = true
+            connectWakeSleepObserved = false
             wakeFromScreenOn("late_screen_off")
             checkInvariants()
             return
         }
         connectWakeOwnsDisplay = false
+        connectWakeSleepObserved = false
         logOp("screen_off_broadcast locked=${cycle.isLocked} pending=$unlockPending prepared=$iconPreparedForWake")
         cancelRevealCallbacks()
         cancelRevealAnimator()
@@ -1287,6 +1393,7 @@ private class LockTimelineSim {
         if (!connected) return
         if (connectWakeOwnsDisplay) {
             connectWakeOwnsDisplay = false
+            connectWakeSleepObserved = false
             logOp("screen_on_dup_skip connect_wake")
             return
         }
@@ -1412,7 +1519,11 @@ private class LockTimelineSim {
     }
 
     private fun deferredWakeReveal() {
-        if (!cycle.isLocked || !interactive) return
+        if (!cycle.isLocked) return
+        if (!interactive) {
+            if (connectWakeOwnsDisplay) connectWakeSleepObserved = true
+            return
+        }
         revealStarts++
         logOp("reveal_after_black")
         overlayAttached = true
@@ -1444,7 +1555,11 @@ private class LockTimelineSim {
     }
 
     private fun coverPoll() {
-        if (!cycle.isLocked || !interactive) return
+        if (!cycle.isLocked) return
+        if (!interactive) {
+            if (connectWakeOwnsDisplay) connectWakeSleepObserved = true
+            return
+        }
         if (unlockPending) {
             // 解锁进行中不揭盖（生产 openWakeCoverWhenReady 的 unlockPending 分支）
             scheduleCoverPoll()
@@ -1747,6 +1862,7 @@ private class LockTimelineSim {
         }
         finishUnlockCount++
         connectWakeOwnsDisplay = false // 解锁提交即结束抢先唤醒所有权（与生产 finishUnlock 同构）
+        connectWakeSleepObserved = false
         cycle.unlock()
         unlockedByUser = true
         lockOwed = false

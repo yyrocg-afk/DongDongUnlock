@@ -26,10 +26,19 @@ object SystemIntegrationStatus {
         null -> IntegrationHint(IntegrationHintLevel.NEUTRAL, R.string.system_integration_battery_unknown)
     }
 
-    /** 系统锁屏：KeyguardManager.isDeviceSecure（true = 有安全锁屏）。 */
-    fun lockScreenHint(secureLock: Boolean?): IntegrationHint = when (secureLock) {
-        true -> IntegrationHint(IntegrationHintLevel.WARN, R.string.system_integration_lock_secure)
-        false -> IntegrationHint(IntegrationHintLevel.OK, R.string.system_integration_lock_none)
+    /**
+     * 系统锁屏：secureLock = KeyguardManager.isDeviceSecure（true = 有安全锁屏）；
+     * lockScreenDisabled = 系统滑动锁屏是否已关闭（`locksettings get-disabled` 同义）。
+     * 只有确认无安全锁且系统锁屏确实关闭才给 OK；滑动锁屏还开着 / 有安全锁都 WARN；
+     * 任一项读不到 → NEUTRAL，不猜。
+     */
+    fun lockScreenHint(secureLock: Boolean?, lockScreenDisabled: Boolean?): IntegrationHint = when (secureLock) {
         null -> IntegrationHint(IntegrationHintLevel.NEUTRAL, R.string.system_integration_lock_unknown)
+        true -> IntegrationHint(IntegrationHintLevel.WARN, R.string.system_integration_lock_secure)
+        false -> when (lockScreenDisabled) {
+            true -> IntegrationHint(IntegrationHintLevel.OK, R.string.system_integration_lock_disabled)
+            false -> IntegrationHint(IntegrationHintLevel.WARN, R.string.system_integration_lock_on)
+            null -> IntegrationHint(IntegrationHintLevel.NEUTRAL, R.string.system_integration_lock_unknown)
+        }
     }
 }

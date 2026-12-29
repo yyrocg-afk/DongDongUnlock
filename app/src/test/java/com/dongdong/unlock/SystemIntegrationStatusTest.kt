@@ -41,23 +41,41 @@ class SystemIntegrationStatusTest {
     }
 
     @Test
-    fun secureLockWarns() {
-        val hint = SystemIntegrationStatus.lockScreenHint(true)
-        assertEquals(IntegrationHintLevel.WARN, hint.level)
-        assertEquals(R.string.system_integration_lock_secure, hint.messageRes)
+    fun secureLockWarnsEvenWhenLockScreenDisabled() {
+        for (disabled in listOf<Boolean?>(true, false, null)) {
+            val hint = SystemIntegrationStatus.lockScreenHint(true, disabled)
+            assertEquals(IntegrationHintLevel.WARN, hint.level)
+            assertEquals(R.string.system_integration_lock_secure, hint.messageRes)
+        }
     }
 
     @Test
-    fun noSecureLockIsOk() {
-        val hint = SystemIntegrationStatus.lockScreenHint(false)
+    fun noSecureLockAndDisabledIsOk() {
+        val hint = SystemIntegrationStatus.lockScreenHint(false, true)
         assertEquals(IntegrationHintLevel.OK, hint.level)
-        assertEquals(R.string.system_integration_lock_none, hint.messageRes)
+        assertEquals(R.string.system_integration_lock_disabled, hint.messageRes)
     }
 
     @Test
-    fun lockUnknownIsNeutral() {
-        val hint = SystemIntegrationStatus.lockScreenHint(null)
+    fun noSecureLockButSwipeLockStillOnWarns() {
+        val hint = SystemIntegrationStatus.lockScreenHint(false, false)
+        assertEquals(IntegrationHintLevel.WARN, hint.level)
+        assertEquals(R.string.system_integration_lock_on, hint.messageRes)
+    }
+
+    @Test
+    fun noSecureLockAndDisabledUnknownIsNeutral() {
+        val hint = SystemIntegrationStatus.lockScreenHint(false, null)
         assertEquals(IntegrationHintLevel.NEUTRAL, hint.level)
         assertEquals(R.string.system_integration_lock_unknown, hint.messageRes)
+    }
+
+    @Test
+    fun secureLockUnknownIsNeutral() {
+        for (disabled in listOf<Boolean?>(true, false, null)) {
+            val hint = SystemIntegrationStatus.lockScreenHint(null, disabled)
+            assertEquals(IntegrationHintLevel.NEUTRAL, hint.level)
+            assertEquals(R.string.system_integration_lock_unknown, hint.messageRes)
+        }
     }
 }

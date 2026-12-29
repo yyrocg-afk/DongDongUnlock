@@ -46,15 +46,15 @@
 
 ## 安装
 
-去 [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) 下载最新的 `DongDongUnlock-<版本>.apk`，目前是 2.0.2。安装时允许浏览器或文件管理器"安装未知应用"。
+去 [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) 下载最新的 `DongDongUnlock-<版本>.apk`，目前是 2.0.3。安装时允许浏览器或文件管理器"安装未知应用"。
 
 也可以用 adb：
 
 ```sh
-adb install DongDongUnlock-2.0.2.apk
+adb install DongDongUnlock-2.0.3.apk
 ```
 
-从 2.0.1 / 2.0.0 / 1.9.9 或更早的正式版升级可以直接覆盖安装（同一把发布签名），设置会保留；旧测试包或不同签名的包需要先卸载。APK 不包含封面和视频素材，那些来自你自己的媒体库。
+从 2.0.2 / 2.0.1 / 2.0.0 / 1.9.9 或更早的正式版升级可以直接覆盖安装（同一把发布签名），设置会保留；旧测试包或不同签名的包需要先卸载。APK 不包含封面和视频素材，那些来自你自己的媒体库。
 
 ## 第一次使用
 

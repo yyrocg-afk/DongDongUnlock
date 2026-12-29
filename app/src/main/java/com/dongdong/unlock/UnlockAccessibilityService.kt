@@ -29,6 +29,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -70,8 +71,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 class UnlockAccessibilityService : AccessibilityService() {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val pressCounter = TriplePressCounter(TRIPLE_PRESS_REQUIRED, MAX_PRESS_GAP_MS)
+    internal val mainHandler = Handler(Looper.getMainLooper())
+    internal val pressCounter = TriplePressCounter(TRIPLE_PRESS_REQUIRED, MAX_PRESS_GAP_MS)
     // 1.8.8 (065 / Q1=B): tapping the centre icon runs its own three-tap counter. The two sets
     // clear each other, so a mixed tap-tap-key sequence never unlocks by accident.
     private val iconPressCounter = TriplePressCounter(TRIPLE_PRESS_REQUIRED, MAX_PRESS_GAP_MS)
@@ -83,17 +84,17 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var coverPressDeferStartedAt = 0L
     private var swipeLit = 0
     private var swipeFraction = 0f
-    private val lockCycleState = LockCycleState()
+    internal val lockCycleState = LockCycleState()
     private var windowManager: WindowManager? = null
     private var powerManager: PowerManager? = null
     private var batteryManager: BatteryManager? = null
-    private var lockOverlay: View? = null
-    private var lockContentView: FrameLayout? = null
-    private var lockDetailView: FrameLayout? = null
-    private var lockHintView: TextView? = null
-    private var lockSwipeHintView: TextView? = null
-    private var lockStatusBarView: View? = null
-    private var lockBackgroundImageView: ImageView? = null
+    internal var lockOverlay: View? = null
+    internal var lockContentView: FrameLayout? = null
+    internal var lockDetailView: FrameLayout? = null
+    internal var lockHintView: TextView? = null
+    internal var lockSwipeHintView: TextView? = null
+    internal var lockStatusBarView: View? = null
+    internal var lockBackgroundImageView: ImageView? = null
     // WO-04 缺口2：背景图解码可能早于视图首次 attach（冷启动建树到首帧 traversal 之间约 91ms），
     // 旧回调在 isAttachedToWindow=false 时直接丢弃且不再重试。暂存待应用的位图，attach 时
     // 校验视图身份与 URI 后 setImageBitmap + fadeInLockBackground()。
@@ -111,47 +112,47 @@ class UnlockAccessibilityService : AccessibilityService() {
     // the slow reveal can keep the panel black through the icon/hint stages and fade the chosen
     // colour in on the same wallpaper stage a background photo uses.
     private var lockSolidBackgroundView: View? = null
-    private var mediaContainer: FrameLayout? = null
+    internal var mediaContainer: FrameLayout? = null
     // Two backdrop layers cross faded by view alpha. A single view driven by
     // TransitionDrawable snapped to the new blur in one frame under the RenderEffect, which
     // read as a flash on every cover change.
-    private var mediaBackdropViews: Array<ImageView>? = null
-    private var activeBackdropIndex = 0
-    private var backdropBlurInstalled = false
+    internal var mediaBackdropViews: Array<ImageView>? = null
+    internal var activeBackdropIndex = 0
+    internal var backdropBlurInstalled = false
     // Two cover layers cross faded by view alpha. TransitionDrawable reported the intrinsic
     // size of its first layer, so a cover change between two aspect ratios could be drawn at
     // the previous image's ratio until the next relayout (the "wrong proportions" glitch).
-    private var mediaCoverViews: Array<ImageView>? = null
-    private var box3dArt: CornerArt? = null
-    private var physicalArt: CornerArt? = null
-    private var activeCoverIndex = 0
-    private var mediaInfoViews: Array<TextView>? = null
+    internal var mediaCoverViews: Array<ImageView>? = null
+    internal var box3dArt: CornerArt? = null
+    internal var physicalArt: CornerArt? = null
+    internal var activeCoverIndex = 0
+    internal var mediaInfoViews: Array<TextView>? = null
     // 1.8.9 (083): the clip whose info line is on screen, so a heart tap knows what it toggles.
-    private var infoClip: MediaClip? = null
-    private var activeInfoIndex = 0
+    internal var infoClip: MediaClip? = null
+    internal var activeInfoIndex = 0
     // 1.7.1 (046): the logo slot draws against its corner instead of a hard-coded FIT_END.
-    private var mediaLogoViews: Array<CornerArtView>? = null
-    private var activeLogoIndex = 0
-    private var mediaScanlineView: View? = null
-    private var lockHomeIconView: HomeIconView? = null
+    internal var mediaLogoViews: Array<CornerArtView>? = null
+    internal var activeLogoIndex = 0
+    internal var mediaScanlineView: View? = null
+    internal var lockHomeIconView: HomeIconView? = null
 
     // 1.9.7 (059): the code itself, plus the flag that keeps the celebration from unlocking twice.
     private val konamiGate = KonamiGate()
-    private var konamiPlaying = false
-    private var konamiBearView: android.widget.ImageView? = null
-    private val konamiRipples = arrayOfNulls<TapRippleView>(2)
+    internal var konamiPlaying = false
+    internal var konamiBearView: android.widget.ImageView? = null
+    internal val konamiRipples = arrayOfNulls<TapRippleView>(2)
     private var volumeHudView: VolumeHudView? = null
     // ID-007 R2 批 2: 三种失败提示各预建一个 TextView（建树时 setText），显示期只动 alpha。
-    private val lockNoticeViews = arrayOfNulls<TextView>(LOCK_NOTICE_COUNT)
+    internal val lockNoticeViews = arrayOfNulls<TextView>(LOCK_NOTICE_COUNT)
     // 实际呈现在面板上的条目（showMediaCover().present() 赋值）与 START 三击钉住的帧身份。
-    private var presentedClip: MediaClip? = null
-    private var startTripleClipId: String? = null
+    internal var presentedClip: MediaClip? = null
+    internal var startTripleClipId: String? = null
     // 启动成功后的短吞键窗，避免模拟器冷启动期间按键落到桌面。
-    private var launchSettleUntil = 0L
+    internal var launchSettleUntil = 0L
     // 启动过渡垫：保持锁屏原画面不透明，等 RetroArch 真实首帧出来再让 unlock() 淡出。
-    private var launchHoldPending = false
+    internal var launchHoldPending = false
     // ID-019 第三下 150ms 确认态：先让三点全亮/▶ 高亮与重震走完，再进入 preflight/启动。
-    private var pendingLaunchClip: MediaClip? = null
+    internal var pendingLaunchClip: MediaClip? = null
     // 1.7.1 (006): volume keys never reach onKeyEvent on this ROM (the system consumes them and
     // only the level changes), so the HUD is driven by the persisted volume setting instead.
     private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -168,7 +169,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         volumeHudView?.animate()?.cancel()
         volumeHudView?.animate()?.alpha(0f)?.setDuration(VOLUME_HUD_FADE_MS)?.start()
     }
-    private val lockNoticeHide = Runnable {
+    internal val lockNoticeHide = Runnable {
         lockNoticeViews.forEach { view ->
             if (view != null && view.alpha > 0f) {
                 view.animate().cancel()
@@ -176,45 +177,45 @@ class UnlockAccessibilityService : AccessibilityService() {
             }
         }
     }
-    private val launchSettleEnd = Runnable {
+    internal val launchSettleEnd = Runnable {
         launchSettleUntil = 0L
         Diag.i(TAG, "launch| settle_end")
     }
-    private val launchConfirmRun = Runnable {
+    internal val launchConfirmRun = Runnable {
         val clip = pendingLaunchClip ?: return@Runnable
         pendingLaunchClip = null
         attemptGameLaunch(clip)
     }
-    private var mediaClips: List<MediaClip> = emptyList()
-    private var mediaClipIndex = 0
+    internal var mediaClips: List<MediaClip> = emptyList()
+    internal var mediaClipIndex = 0
     // 1.8.8 (058): the carousel used to restart at clip 0 on every lock, so with 2 700 clips the
     // first bucket replayed forever. The cursor now lives for the whole service session, is only
     // rebuilt when the source list changes identity, and a finished lap reshuffles the runs.
-    private var rotationOrder: List<MediaClip>? = null
-    private var rotationOrderSource: List<MediaClip>? = null
-    private var rotationCursor = 0
-    private var currentClip: MediaClip? = null
+    internal var rotationOrder: List<MediaClip>? = null
+    internal var rotationOrderSource: List<MediaClip>? = null
+    internal var rotationCursor = 0
+    internal var currentClip: MediaClip? = null
     // 1.5.19: VIDEOS mode rotates only clips that really carry footage, so a still can never be
     // cut in between two videos (that cut is what flashed). Rebuilt when the clip list changes.
-    private var footageClips: List<MediaClip>? = null
-    private var footageClipsSource: List<MediaClip>? = null
+    internal var footageClips: List<MediaClip>? = null
+    internal var footageClipsSource: List<MediaClip>? = null
 
     // 1.7.3 (027): stills are played in same-aspect-ratio runs. The order is only rebuilt when the
     // filtered source list changes identity, so a repaint does not reshuffle the carousel.
-    private var bucketClips: List<MediaClip>? = null
-    private var bucketClipsSource: List<MediaClip>? = null
-    private var mediaActive = false
-    private var mediaPresentationStarted = false
-    private var mediaAutoOffScheduled = false
-    private var mediaSleepAnchorAt = 0L
-    private var mediaDimApplied = false
-    private var mediaDecodeGeneration = 0
-    private val mediaDecoder = Executors.newSingleThreadExecutor()
+    internal var bucketClips: List<MediaClip>? = null
+    internal var bucketClipsSource: List<MediaClip>? = null
+    internal var mediaActive = false
+    internal var mediaPresentationStarted = false
+    internal var mediaAutoOffScheduled = false
+    internal var mediaSleepAnchorAt = 0L
+    internal var mediaDimApplied = false
+    internal var mediaDecodeGeneration = 0
+    internal val mediaDecoder = Executors.newSingleThreadExecutor()
     // The scan must not share mediaDecoder: a 2700-folder walk takes 7-38 s, and while it runs
     // the first clamp's cover decode would queue behind it, which is exactly the first-lock
     // media the disk snapshot is meant to restore.
     // 2026-12-25: 扫描/建索引是纯后台活，线程降到 background 优先级，避免与前台设置页 / 锁屏抢 CPU。
-    private val mediaScanExecutor = Executors.newSingleThreadExecutor { runnable ->
+    internal val mediaScanExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             runnable.run()
@@ -225,50 +226,50 @@ class UnlockAccessibilityService : AccessibilityService() {
     // 服务一连接就先扫；唤醒时缓存没命中就跳过本轮媒体，扫完自己补上开场。
     // 1.5.19: restoreMediaClipsFromDisk() now fills these two from the scan thread, while the main
     // thread reads them in startMediaPlayback(), so they have to be volatile.
-    @Volatile private var mediaClipsCacheRoot: String? = null
-    @Volatile private var mediaClipsCache: List<MediaClip>? = null
-    private var mediaClipsScanning = false
+    @Volatile internal var mediaClipsCacheRoot: String? = null
+    @Volatile internal var mediaClipsCache: List<MediaClip>? = null
+    internal var mediaClipsScanning = false
     // false when the cache came from disk: usable right away, but still due for a re-scan.
-    private var mediaClipsCacheFresh = false
+    internal var mediaClipsCacheFresh = false
     // ID-007 R2 批 1: 媒体条目 → ROM 精确映射索引。扫描线程整体替换，主线程只读引用；
     // 批 1 只构建/落盘/打日志，不改按键行为。
-    @Volatile private var romIndex: RomIndex = RomIndex.EMPTY
+    @Volatile internal var romIndex: RomIndex = RomIndex.EMPTY
     // 1.9.8: an auto scan is a once-per-service-session startup action, not a page-entry action.
     private var autoScanStarted = false
     /** 1.6 平台过滤的派生列表，跟着 [mediaClips] 与过滤集合一起失效。 */
-    private var platformClips: List<MediaClip>? = null
-    private var platformClipsSource: List<MediaClip>? = null
-    private var platformClipsFilter: Set<String>? = null
+    internal var platformClips: List<MediaClip>? = null
+    internal var platformClipsSource: List<MediaClip>? = null
+    internal var platformClipsFilter: Set<String>? = null
     // Video part of the carousel (1.4.0). One player lives for the whole lock session: building
     // a fresh ExoPlayer per clip cost a visible re-buffer and an audio focus grab every time.
-    private var mediaVideoView: android.view.TextureView? = null
-    private var mediaPlayer: androidx.media3.exoplayer.ExoPlayer? = null
+    internal var mediaVideoView: android.view.TextureView? = null
+    internal var mediaPlayer: androidx.media3.exoplayer.ExoPlayer? = null
     // While a video plays it owns the advance timer: the carousel moves on when the clip ends,
     // not after coverSeconds.
-    private var mediaVideoPlaying = false
+    internal var mediaVideoPlaying = false
     // Set when the TextureView got a new SurfaceTexture (a wake recreates it) so the next clip
     // re-binds the player instead of decoding into the dead surface it was handed before.
-    private var mediaVideoSurfaceDirty = true
+    internal var mediaVideoSurfaceDirty = true
     // Held while the first clip after a wake decodes behind the still lock screen. The lambda
     // presents that clip with the footage already inside the layer, so no poster is ever shown.
-    private var pendingClipPresentation: (() -> Unit)? = null
+    internal var pendingClipPresentation: (() -> Unit)? = null
     // A screen-off cuts the clip: fade its audio out, release only once the panel is dark.
-    private var deferMediaVideoRelease = false
-    private var mediaVolumeAnimator: ValueAnimator? = null
+    internal var deferMediaVideoRelease = false
+    internal var mediaVolumeAnimator: ValueAnimator? = null
     // 1.7.2b (ID-056): the letterbox matrix is a pure function of (view size, video size,
     // fitVideo). Rapid rotation posted several recomputes that raced each other, so the last one
     // could win with a stale view size. Remember what was applied and skip unchanged calls.
-    private var videoScaleWidth = -1
-    private var videoScaleHeight = -1
-    private var videoScaleSourceWidth = -1
-    private var videoScaleSourceHeight = -1
-    private var videoScaleFit = false
+    internal var videoScaleWidth = -1
+    internal var videoScaleHeight = -1
+    internal var videoScaleSourceWidth = -1
+    internal var videoScaleSourceHeight = -1
+    internal var videoScaleFit = false
     /**
      * A SurfaceTexture that dies mid-clip (screen off) leaves ExoPlayer decoding audio into a dead
      * surface: nothing paints, the sound keeps going and nothing else notices. Drop the clip and
      * let the carousel move to the next one.
      */
-    private val mediaVideoFirstFrameWatchdog: Runnable = Runnable {
+    internal val mediaVideoFirstFrameWatchdog: Runnable = Runnable {
         if (!mediaVideoPlaying) return@Runnable
         val view = mediaVideoView
         Diag.w(TAG, "media| video no_frame avail=" + (view != null && view.isAvailable) + " skip")
@@ -281,108 +282,29 @@ class UnlockAccessibilityService : AccessibilityService() {
         mediaPlayer?.pause()
         scheduleAdvance(0L)
     }
-    // TEMP (1.5b 闪屏专项): per-frame trace of the composed lock layers. screenrecord runs at
-    // ~36 fps and cannot catch a 33 ms black gap, so the service itself records what it put on
-    // screen every frame. Removed once the "few black frames in the middle of a wake" is fixed.
-    private var frameTraceToken = 0
-    private fun traceAlpha(view: android.view.View?): String {
-        if (view == null) return "-"
-        return ((view.alpha * 100f).toInt() / 100f).toString()
-    }
+    private val flashDiag = LockFlashDiagnostics(this)
 
-    private fun startFrameTrace(tag: String, durationMs: Long = 3_400L) {
-        if (!FRAME_TRACE_ENABLED) return
-        frameTraceToken++
-        val token = frameTraceToken
-        val startedAt = SystemClock.uptimeMillis()
-        val choreographer = android.view.Choreographer.getInstance()
-        var frame = 0
-        val callback = object : android.view.Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (token != frameTraceToken) return
-                val elapsed = SystemClock.uptimeMillis() - startedAt
-                val container = mediaContainer
-                val cover = mediaCoverViews
-                val line = StringBuilder(180)
-                    .append("trace| ").append(tag)
-                    .append(" f=").append(frame)
-                    .append(" t=").append(elapsed)
-                    .append(" win=").append(traceAlpha(lockOverlay))
-                    .append(" bright=")
-                    .append(currentWakeBrightnessOverride())
-                    .append(" shown=").append(lockOverlay?.isShown)
-                    .append(" scrim=").append(traceAlpha(lockScrimView))
-                    .append(" bg=").append(traceAlpha(backgroundLayerView()))
-                    .append(" content=").append(traceAlpha(lockContentView))
-                    .append(" icon=").append(traceAlpha(lockHomeIconView))
-                    .append(" media=").append(if (container == null) "-" else container.visibility.toString())
-                    .append("/").append(traceAlpha(container))
-                    .append(" cover=").append(if (cover == null) "-" else traceAlpha(cover[activeCoverIndex]))
-                    .append(" video=").append(traceAlpha(mediaVideoView))
-                    .append(" wake=").append(wakeCoverView?.progress)
-                    .append("/").append(traceAlpha(wakeCoverView))
-                Diag.i(TAG, line.toString())
-                frame++
-                if (elapsed < durationMs) choreographer.postFrameCallback(this)
-            }
-        }
-        choreographer.postFrameCallback(callback)
-    }
+    internal fun startFrameTrace(tag: String, durationMs: Long = 3_400L) =
+        flashDiag.startFrameTrace(tag, durationMs)
+
+    internal fun flashNum(value: Float): String = flashDiag.flashNum(value)
+
+    private fun dumpFlashHistory(history: ArrayDeque<String>) = flashDiag.dumpFlashHistory(history)
+
+    private fun recordFlashVerdict(line: String) = flashDiag.recordFlashVerdict(line)
+
+    private fun recordFlashTrace(payload: String) = flashDiag.recordFlashTrace(payload)
+
+    private fun traceClipLabel(): String = flashDiag.traceClipLabel()
+
+    private fun flashPainted(
+        bg: Float, content: Float, media: Float, video: Float, scrim: Float, crtBlack: Float,
+    ): Float = flashDiag.flashPainted(bg, content, media, video, scrim, crtBlack)
+
+    private fun startFirstOpaqueFrameProbe(source: String) = flashDiag.startFirstOpaqueFrameProbe(source)
 
     private val flashGuardTokens = HashMap<String, Int>()
     private var flashCycleIndex = 0
-
-    private fun flashNum(value: Float): String = ((value * 100f).toInt() / 100f).toString()
-
-    private fun dumpFlashHistory(history: ArrayDeque<String>) {
-        for (line in history) Diag.i(TAG, line)
-    }
-
-    /** Keeps the last verdicts on disk. The user hand-tests the build with no adb attached, and the
-     *  log ring buffer rotates long before he reports back; shared_prefs/flash_diag.xml survives, so
-     *  the next session can read what his real presses scored. Text only - no layer is touched. */
-    private fun recordFlashVerdict(line: String) {
-        // 1.9.7 (087): the user asked for the persisted diagnostics to follow the same switch.
-        if (!Diag.enabled) return
-        val prefs = getSharedPreferences("flash_diag", MODE_PRIVATE)
-        val kept = prefs.getString("cycles", "")?.split(';')?.filter { it.isNotBlank() } ?: emptyList()
-        val next = (kept + line).takeLast(30)
-        prefs.edit().putString("cycles", next.joinToString(";")).apply()
-    }
-
-    /** Last wakes in frame-level detail (about 40 coarse samples each). 1.5.10 keeps a ring of five
-     *  so a second and third bad wake do not overwrite the one the user just saw; the timeline is
-     *  what lets a reported flash be placed on the reveal curve after the fact. Text only - no layer
-     *  is touched. */
-    private fun recordFlashTrace(payload: String) {
-        if (!Diag.enabled) return
-        val prefs = getSharedPreferences("flash_trace", MODE_PRIVATE)
-        val kept = prefs.getString("last", "")
-            ?.split(FLASH_TRACE_SEPARATOR)
-            ?.filter { it.isNotBlank() }
-            ?: emptyList()
-        val next = (kept + payload).takeLast(FLASH_TRACE_KEEP)
-        prefs.edit().putString("last", next.joinToString(FLASH_TRACE_SEPARATOR)).apply()
-    }
-
-    /** "i:<title>" for a still, "v:<title>" for a clip that has a video, so a trace line says what
-     *  the panel was showing. Sanitised because ; and | are the field / entry separators. */
-    private fun traceClipLabel(): String {
-        val clip = currentClip ?: return "-"
-        val kind = if (clip.video != null) "v:" else "i:"
-        return kind + clip.title.replace(' ', '_').replace(';', '_').replace('|', '_').take(20)
-    }
-
-    /** What the panel can show: the black film and the CRT cover are on top, so they multiply
-     *  whatever is committed underneath. Zero means the panel would look black.
-     *  [crtBlack] is the AREA the cover still paints black, never its layer alpha: the cover keeps
-     *  alpha 1.0 while its hole opens, so alpha alone calls the whole open "black" and then reads
-     *  the final frame as a full-screen flash. That false positive failed all 50 cycles of the
-     *  first 1.5b baseline, which is why the geometry is shared with the view below. */
-    private fun flashPainted(
-        bg: Float, content: Float, media: Float, video: Float, scrim: Float, crtBlack: Float,
-    ): Float = maxOf(bg, content, media, video) *
-        (1f - scrim.coerceIn(0f, 1f)) * (1f - crtBlack.coerceIn(0f, 1f))
 
     /**
      * Scores one wake / media window frame by frame and prints a pass or fail verdict, so a flash
@@ -395,7 +317,7 @@ class UnlockAccessibilityService : AccessibilityService() {
      * On the first failure the last 40 frames are dumped, so the log alone says what the panel
      * showed. Each cycle ends with flash| cycle=... verdict=OK|FAIL for the test scripts.
      */
-    private fun startFlashGuard(
+    internal fun startFlashGuard(
         tag: String,
         durationMs: Long = FLASH_GUARD_MS,
         coldWake: Boolean = false,
@@ -605,7 +527,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
 
     /** Hides the wallpaper once the media layer is opaque, never during the cross fade. */
-    private val hideWallpaperUnderMedia = Runnable {
+    internal val hideWallpaperUnderMedia = Runnable {
         lockBackgroundImageView?.apply {
             animate().cancel()
             alpha = 0f
@@ -619,7 +541,7 @@ class UnlockAccessibilityService : AccessibilityService() {
      * through to the root background and the wallpaper cannot disappear in a single frame at the
      * end of the fade. The delayed hard hide stays as a net for an animation that never finished.
      */
-    private fun crossFadeWallpaperOut(durationMs: Long) {
+    internal fun crossFadeWallpaperOut(durationMs: Long) {
         mainHandler.removeCallbacks(hideWallpaperUnderMedia)
         val wallpaper = lockBackgroundImageView ?: return
         wallpaper.animate().cancel()
@@ -628,7 +550,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed(hideWallpaperUnderMedia, durationMs + 120L)
     }
     /** Presents the clip that was held back while its first frame decoded. */
-    private fun presentPendingClip(): Boolean {
+    internal fun presentPendingClip(): Boolean {
         val pending = pendingClipPresentation ?: return false
         pendingClipPresentation = null
         pending()
@@ -636,7 +558,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
 
     /** Releases the player after a screen-off interrupted it, once the panel is really dark. */
-    private val releaseMediaVideoLater = Runnable {
+    internal val releaseMediaVideoLater = Runnable {
         deferMediaVideoRelease = false
         Diag.i(TAG, "media| video release_after_off")
         stopMediaVideo()
@@ -649,6 +571,10 @@ class UnlockAccessibilityService : AccessibilityService() {
     // WO-07 4.5：连接时屏幕已亮且键卫在显 → 已抢先布防本次唤醒；在真正熄屏之前到达的
     // ACTION_SCREEN_ON 广播都属于同一次亮屏，忽略以免把刚启动的揭幕重新压黑。
     private var connectWakeOwnsDisplay = false
+    // WO-02 阶段 A：connect_awake 布防后，揭幕/开盖途中观察到屏幕转非交互——说明这次亮屏
+    // 已被一次真熄屏打断（S4b d=0.10–0.40：启用后 100–400ms 就 223）。随后的迟到 OFF 属于
+    // 那次真熄屏，不能再按 WO-07 4.5 跳过，否则那条 ON 被 connect_wake 吞掉、锁屏整轮不出现。
+    private var connectWakeSleepObserved = false
     private val unlockFadeInterpolator = AccelerateDecelerateInterpolator()
     /** ID-176：解锁淡出 / 自动息屏淡黑各自的动画代际守卫（取消后的结束回调必须失效）。 */
     private val unlockFadeGuard = UnlockFadeGuard()
@@ -667,11 +593,11 @@ class UnlockAccessibilityService : AccessibilityService() {
     private val interruptUnlockOnPanelDark = Runnable {
         if (unlockPending) finishUnlock()
     }
-    private var revealTimelineAnimator: ValueAnimator? = null
-    private var progressView: DotProgressView? = null
+    internal var revealTimelineAnimator: ValueAnimator? = null
+    internal var progressView: DotProgressView? = null
     // ID-019: 媒体帧可启动时的「按 START 启动」小字（建树预建，显示期只动 alpha）。
-    private var startHintView: TextView? = null
-    private var startHintCycleRunning = false
+    internal var startHintView: TextView? = null
+    internal var startHintCycleRunning = false
     private var statusTimeView: TextView? = null
     private var statusBatteryView: TextView? = null
     private var statusBatteryIconView: BatteryIconView? = null
@@ -717,7 +643,7 @@ class UnlockAccessibilityService : AccessibilityService() {
      * MediaScreensaverSettingsStore.load；启动时读一次 game_launch_enabled，之后由偏好监听同步。
      */
     @Volatile
-    private var gameLaunchEnabledCache = MediaScreensaverSettingsStore.DEFAULT_GAME_LAUNCH_ENABLED
+    internal var gameLaunchEnabledCache = MediaScreensaverSettingsStore.DEFAULT_GAME_LAUNCH_ENABLED
     private var mediaPreferences: SharedPreferences? = null
     private val mediaPreferenceListener =
         SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
@@ -731,13 +657,13 @@ class UnlockAccessibilityService : AccessibilityService() {
     private var screenOffTimeoutMs =
         LockBehaviorSettings.DEFAULT_SCREEN_OFF_SECONDS * 1000L
     private var screenOffFadePending = false
-    private var unlockPending = false
+    internal var unlockPending = false
     // 1.7.6 (ID-060): uptime of the current unlock. A pending flag older than its budget was
     // lost (cancelled animator, swapped window) and must not swallow the user's next press.
     private var unlockStartedAt = 0L
     private var iconPreparedForWake = false
     private var screenOffAfterUnlock = false
-    private var lockRevealInProgress = false
+    internal var lockRevealInProgress = false
     // Per-wake budget for re-adding the lock window after a stale-token failure, and the number
     // of times the CRT open has been postponed because there was nothing to open onto.
     private var lockOverlayAddRetries = 0
@@ -746,13 +672,12 @@ class UnlockAccessibilityService : AccessibilityService() {
     // WAKE_COVER_CONTENT_MAX_MS.
     private var coverOpenWaitStartedAt = 0L
     private var powerSleepPending = false
-    private var wakeBrightnessHeld = false
+    internal var wakeBrightnessHeld = false
     // 1.9.8 cold-start: true until the first ACTION_SCREEN_ON after onServiceConnected().
     private var firstWakeAfterConnect = true
     // ID-177 首帧指标（仅日志）：onServiceConnected / ACTION_SCREEN_ON 的 uptime 锚点。
-    private var serviceConnectUptime = 0L
-    private var wakeScreenOnUptime = 0L
-    private var firstOpaqueProbeToken = 0
+    internal var serviceConnectUptime = 0L
+    internal var wakeScreenOnUptime = 0L
     // Number of ready Choreographer frames already waited after the lock layers became laid out.
     private var wakeRampReadyFrames = 0
     // Uptime at which the wake brightness ramp starts handing the panel back. Compared with the
@@ -764,20 +689,20 @@ class UnlockAccessibilityService : AccessibilityService() {
     // While the carousel runs the dim is a black film instead of a window brightness change.
     // Every brightness write is a window update and the coarse ramp read as two visible
     // steps; view alpha is interpolated per frame and cannot step the panel.
-    private var mediaDimmed = false
+    internal var mediaDimmed = false
     /**
      * Opaque black film above every lock layer. It carries the wake fade-in and the sleep
      * fade-out instead of the panel brightness, so the wallpaper can never show through in the
      * frame where the panel jumps between levels.
      */
-    private var lockScrimView: View? = null
+    internal var lockScrimView: View? = null
 
     /**
      * Full-screen black window kept above the lock overlay. It is the only surface that can hide a
      * stale framebuffer on wake while the lock overlay itself is hidden (after an unlock), and it
      * carries the CRT-style open animation that masks the reveal.
      */
-    private var wakeCoverView: CrtWakeCoverView? = null
+    internal var wakeCoverView: CrtWakeCoverView? = null
     private var wakeCoverParams: WindowManager.LayoutParams? = null
     private var wakeCoverNeedsRaise = false
     private var wakeCoverAnimator: ValueAnimator? = null
@@ -807,23 +732,23 @@ class UnlockAccessibilityService : AccessibilityService() {
             }
         }
     }
-    private var mediaDimAnimator: ValueAnimator? = null
-    private var mediaFadeToOffPending = false
+    internal var mediaDimAnimator: ValueAnimator? = null
+    internal var mediaFadeToOffPending = false
     // The dots are a display-only copy of the press counter while the carousel runs: the real
     // counter resets on its own schedule, the dots step down one at a time after it.
-    private var mediaDotsCount = 0
-    private var mediaDotsShown = false
+    internal var mediaDotsCount = 0
+    internal var mediaDotsShown = false
     // 1.5.11: the wallpaper screen gets the same stepping dots as the carousel. Before this the
     // row lit up per press but went dark all at once when the key idle window expired.
-    private var pressDotsCount = 0
-    private var pressDotsShown = false
+    internal var pressDotsCount = 0
+    internal var pressDotsShown = false
 
     /** True while a dots row is animating on its own schedule, carousel or wallpaper. */
     private val dotsOwnSchedule: Boolean
         get() = mediaDotsShown || pressDotsShown
     private var mediaStateLogAt = 0L
 
-    private val resetPresses = Runnable(::resetPressProgress)
+    internal val resetPresses = Runnable(::resetPressProgress)
     // 1.8.8 (065): the icon taps have their own idle window, same length as a key press.
     private val resetIconPresses = Runnable(::resetIconPressProgress)
     private val autoScreenOff = Runnable(::requestSystemScreenOff)
@@ -869,57 +794,14 @@ class UnlockAccessibilityService : AccessibilityService() {
             " vv=" + (mediaVideoView?.let { "" + it.width + "x" + it.height + " a=" + it.alpha + " avail=" + it.isAvailable }))
     }
 
-    /**
-     * ID-177 首帧指标（仅日志、低开销）：屏幕亮起或熄屏期绑定布防后，挂一个 Choreographer
-     * 探针，直到首帧「不透明」画面（黑封面整幅盖住，或窗口+黑幕已不透明）提交前一刻打一条
-     * `wake| first_frame opaque` 后自行停止；超时也只打一条 deadline 就停。
-     */
-    private fun opaqueFrameVisible(): Boolean {
-        val cover = wakeCoverView
-        if (cover != null && cover.isAttachedToWindow && cover.isLaidOut &&
-            cover.width > 0 && cover.height > 0 &&
-            cover.alpha >= 0.99f && cover.blackFraction() >= 0.99f
-        ) {
-            return true
-        }
-        val overlay = lockOverlay ?: return false
-        val params = overlay.layoutParams as? WindowManager.LayoutParams ?: return false
-        return overlay.isAttachedToWindow && overlay.isLaidOut &&
-            params.alpha >= 0.99f && overlay.alpha >= 0.99f &&
-            (lockScrimView?.alpha ?: 0f) >= 0.99f
-    }
-
-    private fun startFirstOpaqueFrameProbe(source: String) {
-        val token = ++firstOpaqueProbeToken
-        val choreographer = android.view.Choreographer.getInstance()
-        val startedAt = SystemClock.uptimeMillis()
-        val callback = object : android.view.Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (token != firstOpaqueProbeToken) return
-                val now = SystemClock.uptimeMillis()
-                if (opaqueFrameVisible()) {
-                    val fromScreenOn =
-                        if (wakeScreenOnUptime > 0L) now - wakeScreenOnUptime else -1L
-                    val fromConnect =
-                        if (serviceConnectUptime > 0L) now - serviceConnectUptime else -1L
-                    Diag.i(TAG, "wake| first_frame opaque source=" + source +
-                        " from_screen_on=" + fromScreenOn + " from_connect=" + fromConnect +
-                        " uptime=" + now)
-                    return
-                }
-                if (now - startedAt >= FIRST_FRAME_PROBE_MAX_MS) {
-                    Diag.w(TAG, "wake| first_frame deadline source=" + source +
-                        " waited=" + (now - startedAt))
-                    return
-                }
-                choreographer.postFrameCallback(this)
-            }
-        }
-        choreographer.postFrameCallback(callback)
-    }
-
     private val deferredWakeReveal = Runnable {
-        if (!lockCycleState.isLocked || !isScreenInteractive()) return@Runnable
+        if (!lockCycleState.isLocked) return@Runnable
+        if (!isScreenInteractive()) {
+            // WO-02 阶段 A：connect_awake 布防后黑场里屏幕转非交互＝真熄屏打断，记下来让
+            // 迟到 OFF 走重布防而不是被 4.5 跳过。
+            if (connectWakeOwnsDisplay) connectWakeSleepObserved = true
+            return@Runnable
+        }
         Diag.i(TAG, "wake| reveal_after_black")
         lockOverlayAddRetries = 0
         coverOpenDefers = 0
@@ -961,6 +843,8 @@ class UnlockAccessibilityService : AccessibilityService() {
             }
             val waited = SystemClock.elapsedRealtime() - coverOpenWaitStartedAt
             if (!isScreenInteractive()) {
+                // WO-02 阶段 A：connect_awake 揭幕/开盖途中屏幕真睡过，见 connectWakeSleepObserved。
+                if (connectWakeOwnsDisplay) connectWakeSleepObserved = true
                 // Do not strand the cover closed on a transient interactive=false during a wake.
                 // The SCREEN_OFF receiver cancels these callbacks once the panel really sleeps.
                 if (waited < WAKE_COVER_INACTIVE_MAX_MS) {
@@ -1023,6 +907,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         // WO-04 缺口3: 同 openWakeCoverWhenReady —— 解锁延迟/淡出进行中不揭盖。
         if (unlockPending) return@Runnable
         if (!isScreenInteractive()) {
+            if (connectWakeOwnsDisplay) connectWakeSleepObserved = true
             val waited = SystemClock.elapsedRealtime() - coverOpenWaitStartedAt
             if (waited < WAKE_COVER_INACTIVE_MAX_MS) {
                 mainHandler.removeCallbacks(openWakeCoverAfterContent)
@@ -1087,7 +972,10 @@ class UnlockAccessibilityService : AccessibilityService() {
         // WO-04 缺口3: 解锁延迟/淡出进行中不催开（让位给解锁流程收尾）。
         if (!lockCycleState.isLocked || !isScreenInteractive() || unlockPending ||
             lockOverlay == null
-        ) return@Runnable
+        ) {
+            if (connectWakeOwnsDisplay && !isScreenInteractive()) connectWakeSleepObserved = true
+            return@Runnable
+        }
         val cover = wakeCoverView ?: return@Runnable
         if (cover.alpha >= 0.5f && wakeCoverAnimator == null && !wakeCoverOpenActive) {
             if (shouldDeferCoverOpenForPress()) {
@@ -1108,9 +996,9 @@ class UnlockAccessibilityService : AccessibilityService() {
         showLockOverlay(wakeUp = true)
     }
 
-    private val finishLockReveal = Runnable { lockRevealInProgress = false }
-    private val startMediaScreensaver = Runnable { startMediaPlayback() }
-    private val mediaStartWatchdog = Runnable {
+    internal val finishLockReveal = Runnable { lockRevealInProgress = false }
+    internal val startMediaScreensaver = Runnable { startMediaPlayback() }
+    internal val mediaStartWatchdog = Runnable {
         if (!mediaActive && lockCycleState.isLocked && !unlockPending && isScreenInteractive()) {
             startMediaPlayback()
         }
@@ -1123,19 +1011,19 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
     // One timer owns the still-frame rotation; every arm and cancel goes through these two so the
     // watchdog can tell "nothing will move this frame" apart from "a clip is playing".
-    private fun scheduleAdvance(delayMs: Long) {
+    internal fun scheduleAdvance(delayMs: Long) {
         mainHandler.removeCallbacks(advanceMediaCover)
         mediaAdvanceArmed = true
         mainHandler.postDelayed(advanceMediaCover, delayMs.coerceAtLeast(0L))
     }
-    private fun cancelAdvance() {
+    internal fun cancelAdvance() {
         mainHandler.removeCallbacks(advanceMediaCover)
         mediaAdvanceArmed = false
     }
     // The carousel once froze on a still frame until the handheld was restarted (user report
     // 2026-11-15): the timer had been cancelled but never re-armed after a sleep/wake cycle.
     // Re-arm it instead of leaving the panel on one image forever.
-    private val mediaRotationWatchdog: Runnable = Runnable {
+    internal val mediaRotationWatchdog: Runnable = Runnable {
         if (!mediaActive) return@Runnable
         if (!mediaVideoPlaying && !mediaAdvanceArmed && mediaPresentationStarted) {
             Diag.w(TAG, "media| watchdog re-arm")
@@ -1194,7 +1082,7 @@ class UnlockAccessibilityService : AccessibilityService() {
             mediaDimmed = false
         }
     }
-    private val resumeMediaRotation = Runnable {
+    internal val resumeMediaRotation = Runnable {
         if (!mediaActive) return@Runnable
         mediaDotsShown = false
         mediaDotsCount = 0
@@ -1208,7 +1096,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
     // Wallpaper counterpart of mediaDotsStep: same 280 ms cadence, but the row stays visible
     // (it belongs to the lock screen) instead of fading out with the carousel.
-    private val pressDotsStep: Runnable = Runnable {
+    internal val pressDotsStep: Runnable = Runnable {
         if (unlockPending) return@Runnable
         if (pressDotsCount > 0) {
             pressDotsCount -= 1
@@ -1223,7 +1111,7 @@ class UnlockAccessibilityService : AccessibilityService() {
 
     // Steps the lit dots down one at a time (three, two, one, none) instead of letting the
     // whole counter disappear when the key idle window expires.
-    private val mediaDotsStep: Runnable = Runnable {
+    internal val mediaDotsStep: Runnable = Runnable {
         if (!mediaActive || unlockPending) return@Runnable
         if (mediaDotsCount > 0) {
             mediaDotsCount -= 1
@@ -1239,7 +1127,7 @@ class UnlockAccessibilityService : AccessibilityService() {
             mainHandler.postDelayed(resumeMediaRotation, MEDIA_DOTS_FADE_MS)
         }
     }
-    private val dimMediaScreensaver = Runnable {
+    internal val dimMediaScreensaver = Runnable {
         if (!mediaActive) return@Runnable
         val scrim = lockScrimView ?: return@Runnable
         // Dim with the black film, not with a window brightness change. A brightness override
@@ -1249,7 +1137,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         scrim.animate().cancel()
         scrim.animate().alpha(MEDIA_DIM_SCRIM_ALPHA).setDuration(MEDIA_DIM_FADE_MS).start()
     }
-    private val autoOffMediaScreensaver = Runnable {
+    internal val autoOffMediaScreensaver = Runnable {
         // Dim to black first and sleep at the end of that ramp. Asking the system to lock the
         // screen while the window is still bright cuts the picture to black in one frame.
         if (mediaActive) fadeMediaToBlackThenOff()
@@ -1257,7 +1145,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     // One clock for both stages. Chaining two postDelayed calls made the second stage depend on
     // whichever callback survived the last re-arm: a key press could leave the sleep timer alive
     // but lose the dim timer, and the screen then went from full brightness straight to sleep.
-    private val mediaSleepTick: Runnable = Runnable {
+    internal val mediaSleepTick: Runnable = Runnable {
         if (!mediaActive || mediaSleepAnchorAt == 0L) return@Runnable
         val settings = MediaScreensaverSettingsStore.load(this)
         if (settings.keepScreenOn) {
@@ -1305,6 +1193,17 @@ class UnlockAccessibilityService : AccessibilityService() {
                         // 46–709ms 才到：不能再等。
                         val lockedCovered = lockCycleState.isLocked &&
                             (iconPreparedForWake || windowAlpha >= 0.99f)
+                        if (connectWakeOwnsDisplay && connectWakeSleepObserved) {
+                            // WO-02 阶段 A：connect_awake 布防后屏幕真睡过一次，这条迟到 OFF
+                            // 属于那次真熄屏（不是同一次亮屏的迟到 OFF）。按 WO-11 4.1 同一套
+                            // 安全重布防，随后迟到的 ON 仍由 connect_wake 跳过。
+                            connectWakeSleepObserved = false
+                            Diag.i(TAG, "wake| screen_off recover=connect_slept locked=" + lockCycleState.isLocked +
+                                " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
+                                " windowAlpha=" + windowAlpha)
+                            handleWakeFromScreenOn("late_screen_off")
+                            return
+                        }
                         if (connectWakeOwnsDisplay || unlockPending || lockedCovered) {
                             Diag.i(TAG, "wake| screen_off skip=already_awake locked=" + lockCycleState.isLocked +
                                 " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
@@ -1319,12 +1218,14 @@ class UnlockAccessibilityService : AccessibilityService() {
                             " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
                             " windowAlpha=" + windowAlpha)
                         connectWakeOwnsDisplay = true
+                        connectWakeSleepObserved = false
                         handleWakeFromScreenOn("late_screen_off")
                         return
                     }
                     // WO-07 4.5：面板确已不交互（真熄屏）才结束 connect-awake 的同次所有权；
                     // 解锁提交（finishUnlock）与重新连接也会结束它，所有权不跨过真实关开/解锁。
                     connectWakeOwnsDisplay = false
+                    connectWakeSleepObserved = false
                     Diag.i(TAG, "wake| screen_off locked=" + lockCycleState.isLocked +
                         " pending=" + unlockPending + " prepared=" + iconPreparedForWake +
                         " windowAlpha=" + ((lockOverlay?.layoutParams as? WindowManager.LayoutParams)?.alpha))
@@ -1409,6 +1310,7 @@ class UnlockAccessibilityService : AccessibilityService() {
                         // 没真正熄过），这条迟到的 ON 广播属于同一次唤醒：忽略，不重新压黑揭幕。
                         // 所有权到此消费完毕；所有权不得跨过真实关开被带进下一轮。
                         connectWakeOwnsDisplay = false
+                        connectWakeSleepObserved = false
                         Diag.i(TAG, "wake| screen_on skip=connect_wake locked=" + lockCycleState.isLocked)
                         return
                     }
@@ -1634,6 +1536,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         ensureWakeCover()
         firstWakeAfterConnect = true
         connectWakeOwnsDisplay = false
+        connectWakeSleepObserved = false
         // ID-177: bound while the panel is dark (boot auto-bind, or enabled from a dark screen):
         // leave the same opaque black cover + prepared icon frame that ACTION_SCREEN_OFF leaves,
         // so the first frames of the next wake cannot show the stale framebuffer or the desktop.
@@ -1646,20 +1549,41 @@ class UnlockAccessibilityService : AccessibilityService() {
                 " from_connect=" + (armedAt - serviceConnectUptime) +
                 " overlay=" + (lockOverlay != null) + " cover=" + (wakeCoverView != null))
             startFirstOpaqueFrameProbe("connect_off")
-        } else if (isKeyguardShowing()) {
-            // WO-07 4.5：重启后首次启用/亮屏绑定常发生在屏幕已亮、系统键卫在显时；旧逻辑
-            // 只预建不布防，要等系统迟到的 ACTION_SCREEN_ON 广播（S5 实测 connect 后
-            // 380ms 才送达）才开始黑盖→揭幕。这里立即走同一套安全序列抢先出首帧不透明，
-            // 随后迟到的 ON 广播由 connectWakeOwnsDisplay 忽略（不重新压黑）。
-            connectWakeOwnsDisplay = true
-            Diag.i(TAG, "wake| connect_awake keyguard=true from_connect=0")
-            handleWakeFromScreenOn("connect")
+        } else {
+            // WO-02 阶段 A（C 类冷启遮挡）：旧口径只在 isKeyguardShowing() 时抢先布防（WO-07 4.5）；
+            // desk 口径（locksettings=true，无系统键卫）冷启连接后只能等系统迟到的 ON 广播或迟到
+            // OFF 的 recover，S5 场景一实测 Waking up→opaque 463–922ms、off0.15 中段露桌面 710ms。
+            // 现在亮屏连接一律立刻走同一套安全序列抢先出首帧不透明，随后迟到的 ON 广播由
+            // connectWakeOwnsDisplay 忽略（不重新压黑）。唯一例外是开机自动绑定早于外部存储
+            // 挂载（ID-191 的 bg| load_failed 特征）：那是「开机停在桌面」的既有行为，不盖屏。
+            val keyguardShowing = isKeyguardShowing()
+            val externalStorageMounted = isExternalStorageMounted()
+            if (ConnectOcclusionPolicy.shouldArmConnectWake(
+                    isScreenInteractive(),
+                    keyguardShowing,
+                    externalStorageMounted,
+                )
+            ) {
+                connectWakeOwnsDisplay = true
+                connectWakeSleepObserved = false
+                Diag.i(TAG, "wake| connect_awake keyguard=" + keyguardShowing +
+                    " storage=" + externalStorageMounted + " from_connect=0")
+                handleWakeFromScreenOn("connect")
+            } else {
+                Diag.i(TAG, "wake| connect_skip keyguard=" + keyguardShowing +
+                    " storage=" + externalStorageMounted)
+            }
         }
     }
 
     /** WO-07 4.5：系统键卫是否在显（含无密码的滑动键卫）。 */
     private fun isKeyguardShowing(): Boolean =
         (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+
+    /** WO-02 阶段 A：外置存储是否已挂载（开机自动绑定早于挂载，用来保留开机停在桌面）。 */
+    private fun isExternalStorageMounted(): Boolean =
+        runCatching { Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED }
+            .getOrDefault(false)
 
     /** 1.7.1 (006): the six persisted music levels are the only reliable wake-up for a volume change. */
     private fun registerVolumeObserver() {
@@ -1836,75 +1760,11 @@ class UnlockAccessibilityService : AccessibilityService() {
         scheduleAutoScreenOff()
     }
 
-    /**
-     * 1.9.7 (059): bear up, two taps on the glass, the three dots become stars, the centre glyph
-     * spins, then the ordinary [unlock] runs. The unlock sits on a fixed deadline rather than on
-     * an animator callback, so a stalled animation can never leave the panel locked.
-     */
-    private fun playKonamiCelebration() {
-        if (konamiPlaying) return
-        konamiPlaying = true
-        Diag.i(TAG, "egg| konami start")
-        val bear = konamiBearView
-        val bearMs = if (bear != null) KonamiTiming.BEAR_HOLD_MS else 0L
-        val icon = lockHomeIconView
-        val dots = progressView
-        val dotsBefore = dots?.currentAppearance()
-        // ID-019: 庆祝期间三点都保持星形；结束 restore 后按当前帧重新套用启动态。
-        dots?.setLaunchMode(false, UiPalette.GAME_LAUNCH_ACCENT)
-        dots?.cancelPulse()
-        updateStartHint(false)
-        if (bear != null) {
-            bear.visibility = View.VISIBLE
-            bear.translationY = bear.height.toFloat().coerceAtLeast(320f)
-            bear.animate().translationY(0f).setDuration(KonamiTiming.BEAR_SLIDE_MS).start()
-        }
-        mainHandler.postDelayed({ glassTap(0) }, bearMs + KonamiTiming.TAP_FIRST_DELAY_MS)
-        mainHandler.postDelayed({ glassTap(1) }, bearMs + KonamiTiming.TAP_SECOND_DELAY_MS)
-        mainHandler.postDelayed({
-            dots?.setAppearance(DotProgressView.Shape.STAR, 0xFFFFFFFF.toInt(), true, 1f)
-            icon?.animate()
-                ?.rotation(360f)
-                ?.setDuration(KonamiTiming.SPIN_MS)
-                ?.withEndAction { icon.rotation = 0f }
-                ?.start()
-        }, bearMs + KonamiTiming.STAR_DELAY_MS)
-        // A fixed deadline, never an animator callback: a stalled animation must not keep the
-        // panel locked.
-        mainHandler.postDelayed({
-            konamiPlaying = false
-            bear?.visibility = View.INVISIBLE
-            konamiRipples.forEach { ring -> ring?.visibility = View.INVISIBLE }
-            if (dots != null && dotsBefore != null) dots.restoreAppearance(dotsBefore)
-            refreshLaunchVisual()
-            unlock(false)
-            Diag.i(TAG, "egg| konami unlock")
-        }, KonamiTiming.totalMs(bear != null))
-    }
+    private val konamiCelebration = KonamiCelebrationController(this)
 
-    private fun glassTap(index: Int) {
-        val root = lockOverlay as? android.view.ViewGroup ?: return
-        vibrateOnce(LockBehaviorSettings.HAPTIC_MS_FLAT)
-        Diag.i(TAG, "egg| glassTap index=$index")
-        root.animate().cancel()
-        root.animate().scaleX(0.986f).scaleY(0.986f).setDuration(70L).withEndAction {
-            root.animate().scaleX(1f).scaleY(1f).setDuration(90L).start()
-        }.start()
-        val ring = konamiRipples.getOrNull(index) ?: return
-        ring.visibility = View.VISIBLE
-        ring.setProgress(0f)
-        val animator = ValueAnimator.ofFloat(0f, 1f)
-        animator.duration = 320L
-        animator.addUpdateListener { ring.setProgress(it.animatedValue as Float) }
-        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: android.animation.Animator) {
-                ring.visibility = View.INVISIBLE
-            }
-        })
-        animator.start()
-    }
+    private fun playKonamiCelebration() = konamiCelebration.playKonamiCelebration()
 
-    private fun unlock(hapticFeedback: Boolean, delayMillis: Long = 0L) {
+    internal fun unlock(hapticFeedback: Boolean, delayMillis: Long = 0L) {
         if (!lockCycleState.isLocked || unlockPending) return
 
         unlockPending = true
@@ -2123,6 +1983,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         // WO-07 4.5：用户已解锁，抢先唤醒的所有权到此结束；之后任何 ON（哪怕快速关开后迟到）
         // 都是新一轮亮屏，必须正常布防重锁。
         connectWakeOwnsDisplay = false
+        connectWakeSleepObserved = false
         lockCycleState.unlock()
         iconPreparedForWake = false
         resetPressProgress()
@@ -2233,13 +2094,13 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun setWakeWindowsBrightness(brightness: Float) {
+    internal fun setWakeWindowsBrightness(brightness: Float) {
         setLockOverlayScreenBrightness(brightness)
         setWakeCoverScreenBrightness(brightness)
     }
 
     /** Effective brightness override for logs: the cover sits above the overlay when it exists. */
-    private fun currentWakeBrightnessOverride(): Float {
+    internal fun currentWakeBrightnessOverride(): Float {
         val cover = wakeCoverView
         val coverParams = wakeCoverParams
         if (cover != null && coverParams != null &&
@@ -2686,7 +2547,7 @@ class UnlockAccessibilityService : AccessibilityService() {
      * One pulse, no pattern: the triple press is counted by the hand, and a two-part buzz would
      * read as two presses. `ms <= 0` is the "no vibration" tier.
      */
-    private fun vibrateOnce(ms: Int) {
+    internal fun vibrateOnce(ms: Int) {
         if (ms <= 0) return
         val device = vibrator ?: return
         if (!device.hasVibrator()) return
@@ -2795,279 +2656,21 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun lockNoticeRes(index: Int): Int = when (index) {
-        0 -> R.string.game_start_rom_missing
-        1 -> R.string.game_start_emulator_missing
-        else -> R.string.game_start_failed
-    }
+    private val gameLaunch = GameLaunchController(this)
 
-    private fun lockNoticeIndex(resId: Int): Int = when (resId) {
-        R.string.game_start_rom_missing -> 0
-        R.string.game_start_emulator_missing -> 1
-        else -> 2
-    }
+    private fun lockNoticeRes(index: Int): Int = gameLaunch.lockNoticeRes(index)
 
-    private fun showLockNotice(resId: Int) {
-        val index = lockNoticeIndex(resId)
-        Diag.i(TAG, "launch| notice=" + getString(resId))
-        mainHandler.removeCallbacks(lockNoticeHide)
-        lockNoticeViews.forEachIndexed { i, view ->
-            if (view == null) return@forEachIndexed
-            view.animate().cancel()
-            if (i == index) {
-                view.animate().alpha(1f).setDuration(LOCK_NOTICE_FADE_IN_MS).start()
-            } else if (view.alpha > 0f) {
-                view.animate().alpha(0f).setDuration(LOCK_NOTICE_FADE_OUT_MS).start()
-            }
-        }
-        if (lockNoticeViews[index] != null) {
-            mainHandler.postDelayed(lockNoticeHide, LOCK_NOTICE_FADE_IN_MS + LOCK_NOTICE_HOLD_MS)
-        }
-    }
+    internal fun hideLockNotice() = gameLaunch.hideLockNotice()
 
-    private fun hideLockNotice() {
-        mainHandler.removeCallbacks(lockNoticeHide)
-        lockNoticeViews.forEach { view ->
-            if (view != null) {
-                view.animate().cancel()
-                view.alpha = 0f
-            }
-        }
-    }
+    private fun isLaunchablePresented(): Boolean = gameLaunch.isLaunchablePresented()
 
-    /** ID-007 R2: 当前呈现帧是否具备启动资格（开关开 / 媒体呈现中 / 索引有唯一映射）。 */
-    private fun isLaunchablePresented(): Boolean {
-        val clip = presentedClip ?: return false
-        if (!lockCycleState.isLocked || !mediaActive || !mediaPresentationStarted) return false
-        if (!gameLaunchEnabledCache) return false
-        return romIndex.launchPlanFor(clip) != null
-    }
+    internal fun refreshLaunchVisual() = gameLaunch.refreshLaunchVisual()
 
-    /** ID-019: 帧切换/索引变化/设置变化后同步 ▶ 启动态与「按 START 启动」提示（只动绘制态与 alpha）。 */
-    private fun refreshLaunchVisual() {
-        val launchable = isLaunchablePresented()
-        val dots = progressView
-        if (dots != null) {
-            // ID-127：只有可启动帧上按的是 START（且计数未清零）第三位才画 ▶。
-            val launchGlyph = GameLaunchPolicy.launchGlyphVisible(
-                launchable = launchable,
-                pressCount = pressCounter.count,
-                lastKeyCode = pressCounter.lastKeyCode,
-            )
-            dots.setLaunchMode(launchGlyph, UiPalette.GAME_LAUNCH_ACCENT)
-            if (!launchable) dots.cancelPulse()
-        }
-        updateStartHint(launchable)
-    }
+    private fun cancelStartHintCycle() = gameLaunch.cancelStartHintCycle()
 
-    private val startHintReveal: Runnable = Runnable {
-        if (!isLaunchablePresented()) return@Runnable
-        if (lockPromptStillVisible()) {
-            mainHandler.postDelayed(startHintReveal, START_HINT_RETRY_MS)
-            return@Runnable
-        }
-        beginStartHintCycle()
-    }
+    internal fun updateStartHint(show: Boolean) = gameLaunch.updateStartHint(show)
 
-    // 用户 2026-12-25：提示贴下沿并低频忽隐忽现；只跑一个 TextView 的 alpha，停时不占线程。
-    private val startHintFadeOut: Runnable = Runnable {
-        if (!startHintCycleRunning) return@Runnable
-        if (!isLaunchablePresented()) {
-            stopStartHintCycle()
-            return@Runnable
-        }
-        val hint = startHintView ?: return@Runnable
-        hint.animate().cancel()
-        hint.animate().alpha(0f).setDuration(START_HINT_FADE_OUT_MS).start()
-        mainHandler.removeCallbacks(startHintFadeIn)
-        mainHandler.postDelayed(
-            startHintFadeIn,
-            START_HINT_FADE_OUT_MS + START_HINT_HIDDEN_MS,
-        )
-    }
-
-    private val startHintFadeIn: Runnable = Runnable {
-        if (!startHintCycleRunning) return@Runnable
-        if (!isLaunchablePresented()) {
-            stopStartHintCycle()
-            return@Runnable
-        }
-        val hint = startHintView ?: return@Runnable
-        hint.animate().cancel()
-        hint.animate().alpha(1f).setDuration(START_HINT_FADE_IN_MS).start()
-        mainHandler.removeCallbacks(startHintFadeOut)
-        mainHandler.postDelayed(
-            startHintFadeOut,
-            START_HINT_FADE_IN_MS + START_HINT_VISIBLE_MS,
-        )
-    }
-
-    private fun beginStartHintCycle() {
-        val hint = startHintView ?: return
-        if (startHintCycleRunning) return
-        startHintCycleRunning = true
-        mainHandler.removeCallbacks(startHintFadeOut)
-        mainHandler.removeCallbacks(startHintFadeIn)
-        hint.animate().cancel()
-        hint.animate().alpha(1f).setDuration(START_HINT_FADE_IN_MS).start()
-        mainHandler.postDelayed(
-            startHintFadeOut,
-            START_HINT_FADE_IN_MS + START_HINT_VISIBLE_MS,
-        )
-    }
-
-    private fun cancelStartHintCycle() {
-        startHintCycleRunning = false
-        mainHandler.removeCallbacks(startHintReveal)
-        mainHandler.removeCallbacks(startHintFadeOut)
-        mainHandler.removeCallbacks(startHintFadeIn)
-    }
-
-    private fun stopStartHintCycle() {
-        cancelStartHintCycle()
-        val hint = startHintView ?: return
-        hint.animate().cancel()
-        if (hint.alpha > 0.01f) {
-            hint.animate().alpha(0f).setDuration(START_HINT_FADE_OUT_MS).start()
-        } else {
-            hint.alpha = 0f
-        }
-    }
-
-    /** 默认外观的「按同一按键3次解锁 / 或滑动屏幕解锁」还在淡出时，先不叠「按 START 启动」。 */
-    private fun lockPromptStillVisible(): Boolean {
-        val hintVisible = lockHintView?.let {
-            it.visibility == View.VISIBLE && it.alpha > 0.01f
-        } ?: false
-        val swipeVisible = lockSwipeHintView?.let {
-            it.visibility == View.VISIBLE && it.alpha > 0.01f
-        } ?: false
-        return hintVisible || swipeVisible
-    }
-
-    private fun updateStartHint(show: Boolean) {
-        val hint = startHintView ?: return
-        if (show) {
-            if (startHintCycleRunning) return
-            mainHandler.removeCallbacks(startHintReveal)
-            if (!lockPromptStillVisible()) {
-                beginStartHintCycle()
-            } else {
-                hint.animate().cancel()
-                hint.alpha = 0f
-                mainHandler.postDelayed(startHintReveal, START_HINT_RETRY_MS)
-            }
-        } else {
-            stopStartHintCycle()
-        }
-    }
-
-    /**
-     * ID-007 R2: 第三下 START 的唯一启动入口。所有 preflight 失败都不调用 unlock()：
-     * 提示一句、重置计数并恢复轮播/息屏计时，留在当前锁屏可重试。
-     */
-    private fun attemptGameLaunch(clip: MediaClip) {
-        val settings = MediaScreensaverSettingsStore.load(this)
-        val current = presentedClip
-        val sameClip = current != null &&
-            GameLaunchPolicy.clipIdentity(current) == GameLaunchPolicy.clipIdentity(clip)
-        val plan = if (sameClip) romIndex.launchPlanFor(clip) else null
-        val romFile = plan?.let { File(it.romPath) }
-        val romReadable = romFile != null && romFile.isFile && romFile.canRead()
-        val packageName = if (romReadable) GameLauncher.resolvePackage(this) else null
-        val args = if (packageName != null && romFile != null) {
-            GameLauncher.launchArgs(clip.library, clip.system, packageName, romFile.absolutePath)
-        } else {
-            null
-        }
-        val outcome = GameLaunchPolicy.preflightOutcome(
-            settingEnabled = settings.gameLaunchEnabled,
-            sameClip = sameClip,
-            hasPlan = plan != null,
-            romReadable = romReadable,
-            emulatorResolved = args != null,
-        )
-        val identity = GameLaunchPolicy.clipIdentity(clip)
-        when (outcome) {
-            GameLaunchOutcome.OK -> Unit
-            GameLaunchOutcome.ABORTED -> {
-                Diag.i(
-                    TAG,
-                    "launch| abort clip=" + identity + " enabled=" + settings.gameLaunchEnabled +
-                        " same_clip=" + sameClip + " plan=" + (plan != null),
-                )
-                resetLaunchAttempt()
-                return
-            }
-            GameLaunchOutcome.ROM_MISSING -> {
-                Diag.w(TAG, "launch| rom_missing clip=" + identity + " rom=" + (plan?.romPath ?: ""))
-                showLockNotice(R.string.game_start_rom_missing)
-                resetLaunchAttempt()
-                return
-            }
-            GameLaunchOutcome.EMULATOR_MISSING -> {
-                Diag.w(TAG, "launch| emulator_missing clip=" + identity)
-                showLockNotice(R.string.game_start_emulator_missing)
-                resetLaunchAttempt()
-                return
-            }
-            GameLaunchOutcome.LAUNCH_ERROR -> Unit
-        }
-        val launchArgs = args ?: return
-        Diag.i(
-            TAG,
-            "launch| attempt clip=" + identity + " pkg=" + launchArgs.packageName +
-                " core=" + launchArgs.libretroPath + " rom=" + launchArgs.romPath,
-        )
-        val failure = runCatching { startActivity(GameLauncher.buildIntent(launchArgs)) }.exceptionOrNull()
-        if (GameLaunchPolicy.startActivityOutcome(failure == null) != GameLaunchOutcome.OK) {
-            Diag.w(TAG, "launch| start_failed clip=" + identity + " pkg=" + launchArgs.packageName, failure)
-            showLockNotice(R.string.game_start_failed)
-            resetLaunchAttempt()
-            return
-        }
-        launchSettleUntil = SystemClock.uptimeMillis() + LAUNCH_SETTLE_MS
-        mainHandler.removeCallbacks(launchSettleEnd)
-        mainHandler.postDelayed(launchSettleEnd, LAUNCH_SETTLE_MS)
-        Diag.i(
-            TAG,
-            "launch| started clip=" + identity + " pkg=" + launchArgs.packageName +
-                " settle=" + LAUNCH_SETTLE_MS + "ms",
-        )
-        // 必须先 startActivity 再 unlock()：复用现有淡出/隐藏浮层收尾，让 RetroArch 显示出来。
-        // 录屏/日志实测 RA 启动过渡约 0.75s、真实首帧约 1.0-1.2s；期间必须保持锁屏不透明，
-        // 否则会露出底层桌面/启动器过渡截图。只延迟淡出起点并跳过媒体淡出，不改窗口尺寸/层级。
-        launchHoldPending = true
-        cancelAdvance()
-        mainHandler.removeCallbacks(mediaSleepTick)
-        mainHandler.removeCallbacks(dimMediaScreensaver)
-        mainHandler.removeCallbacks(autoOffMediaScreensaver)
-        mediaAutoOffScheduled = false
-        unlock(false, LAUNCH_UNLOCK_DELAY_MS)
-    }
-
-    private fun resetLaunchAttempt() {
-        startTripleClipId = null
-        pendingLaunchClip = null
-        mainHandler.removeCallbacks(launchConfirmRun)
-        mainHandler.removeCallbacks(launchSettleEnd)
-        launchSettleUntil = 0L
-        mainHandler.removeCallbacks(resetPresses)
-        mainHandler.removeCallbacks(mediaDotsStep)
-        pressCounter.reset()
-        progressView?.cancelPulse()
-        if (mediaActive) {
-            mediaDotsShown = false
-            mediaDotsCount = 0
-            fadeMediaDotsOut()
-            updateProgress()
-            mainHandler.removeCallbacks(resumeMediaRotation)
-            mainHandler.postDelayed(resumeMediaRotation, MEDIA_DOTS_FADE_MS)
-        } else {
-            updateProgress()
-        }
-        refreshLaunchVisual()
-    }
+    private fun attemptGameLaunch(clip: MediaClip) = gameLaunch.attemptGameLaunch(clip)
 
     private fun resetIconPressProgress() {
         if (unlockPending) return
@@ -3151,7 +2754,7 @@ class UnlockAccessibilityService : AccessibilityService() {
             y >= location[1] && y <= location[1] + icon.height
     }
 
-    private fun updateProgress() {
+    internal fun updateProgress() {
         // While the carousel owns the dots they show their own stepping count; a reset of the
         // press counter must not blank them mid step-down.
         if (dotsOwnSchedule) return
@@ -3160,7 +2763,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         renderMediaDots(maxOf(pressCounter.count, iconPressCounter.count))
     }
 
-    private fun renderMediaDots(count: Int) {
+    internal fun renderMediaDots(count: Int) {
         val view = progressView ?: return
         // 1.8.8 (066): DotProgressView paints the three dots, so a press count is a redraw, not a
         // TextView relayout. Which glyph means "done" is still the 074 ① setting, applied when the
@@ -3174,7 +2777,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed(autoScreenOff, screenOffTimeoutMs)
     }
 
-    private fun cancelAutoScreenOff() {
+    internal fun cancelAutoScreenOff() {
         mainHandler.removeCallbacks(autoScreenOff)
         if (screenOffFadePending) {
             screenOffFadePending = false
@@ -3248,7 +2851,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         return accepted
     }
 
-    private fun isScreenInteractive(): Boolean = powerManager?.isInteractive == true
+    internal fun isScreenInteractive(): Boolean = powerManager?.isInteractive == true
 
     private fun refreshLockBehavior() {
         val behavior = LockBehaviorSettings.load(this)
@@ -3651,12 +3254,12 @@ class UnlockAccessibilityService : AccessibilityService() {
         lockOverlay?.setBackgroundColor(Color.BLACK)
     }
 
-    private fun backgroundLayerView(): View? = lockBackgroundImageView ?: lockSolidBackgroundView
+    internal fun backgroundLayerView(): View? = lockBackgroundImageView ?: lockSolidBackgroundView
 
     private fun backgroundLayerAlpha(): Float =
         lockBackgroundImageView?.alpha ?: lockSolidBackgroundView?.alpha ?: 0f
 
-    private fun setBackgroundLayerAlpha(alpha: Float) {
+    internal fun setBackgroundLayerAlpha(alpha: Float) {
         lockBackgroundImageView?.alpha = alpha
         lockSolidBackgroundView?.alpha = alpha
     }
@@ -3872,7 +3475,7 @@ class UnlockAccessibilityService : AccessibilityService() {
      * Black bands above and below an opening gap, with a glowing seam. At progress 1 it draws
      * nothing at all, so it can stay attached for the whole session.
      */
-    private inner class CrtWakeCoverView : View(this@UnlockAccessibilityService) {
+    internal inner class CrtWakeCoverView : View(this@UnlockAccessibilityService) {
         private val blackPaint = Paint().apply {
             color = Color.BLACK
             style = Paint.Style.FILL
@@ -4286,61 +3889,7 @@ class UnlockAccessibilityService : AccessibilityService() {
         return revealMs + settings.startDelaySeconds * 1000L
     }
 
-    /**
-     * Two cross faded image layers for one bottom corner prop. Boxes and cartridges change
-     * with the game, so they use the same alpha-only timeline as the cover; when a game has
-     * no art for that corner the previous one fades out instead of disappearing.
-     */
-    private class CornerArt(val views: Array<ImageView>) {
-        var activeIndex = 0
-
-        fun reset() {
-            views.forEach { view ->
-                view.animate().cancel()
-                view.setImageDrawable(null)
-                view.alpha = 0f
-            }
-            activeIndex = 0
-        }
-
-        fun show(bitmap: Bitmap?, firstClip: Boolean, fadeMs: Int) {
-            if (bitmap == null) {
-                if (firstClip) {
-                    reset()
-                } else {
-                    views.forEach { view ->
-                        if (view.alpha > 0f) {
-                            view.animate().alpha(0f).setDuration(fadeMs.toLong()).start()
-                        }
-                    }
-                }
-                return
-            }
-            if (firstClip) {
-                views.forEach { view ->
-                    view.animate().cancel()
-                    view.setImageDrawable(null)
-                    view.alpha = 0f
-                }
-                val current = views[activeIndex]
-                current.setImageBitmap(bitmap)
-                current.alpha = 1f
-                return
-            }
-            val nextIndex = 1 - activeIndex
-            val next = views[nextIndex]
-            val current = views[activeIndex]
-            next.animate().cancel()
-            next.setImageBitmap(bitmap)
-            next.alpha = 0f
-            next.animate().alpha(1f).setDuration(fadeMs.toLong()).start()
-            current.animate().cancel()
-            current.animate().alpha(0f).setDuration(fadeMs.toLong()).start()
-            activeIndex = nextIndex
-        }
-    }
-
-    private fun ensureMediaViews(): Boolean {
+    internal fun ensureMediaViews(): Boolean {
         val content = lockContentView ?: return false
         val existing = mediaContainer
         if (existing != null) {
@@ -4643,1336 +4192,53 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** "tianma=2221 esde=484 total=2705"，日志和判卷都认这个格式。 */
-    private fun clipSummary(clips: List<MediaClip>): String =
-        clips.groupingBy { it.library }.eachCount()
-            .entries.joinToString(" ") { "${it.key}=${it.value}" } + " total=${clips.size}"
+    private val mediaCache = MediaCacheController(this)
 
-    private fun mediaClipsCacheFile(): File = File(filesDir, MediaClipStore.SNAPSHOT_FILE_NAME)
+    internal fun clipSummary(clips: List<MediaClip>): String = mediaCache.clipSummary(clips)
 
-    /**
-     * Writes the snapshot through a temp file + rename: a concurrent reader (another service
-     * instance reconnecting while this scan finishes) must never see a half-written list —
-     * observed once on device as `media| disk_cache miss` caused by a truncated read.
-     */
-    private fun persistMediaClips(rootKey: String, clips: List<MediaClip>) {
-        val target = mediaClipsCacheFile()
-        val temp = File(target.parentFile, target.name + ".tmp")
-        temp.writeText(MediaClipStore.encode(rootKey, clips))
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-    }
+    private fun restoreMediaClipsFromDisk(settings: MediaScreensaverSettings) =
+        mediaCache.restoreMediaClipsFromDisk(settings)
 
-    /**
-     * Loads the snapshot written by [prewarmMediaClips]. Called from onServiceConnected, before the
-     * scan, so the first lock after a reboot has media to show. A snapshot for another root folder,
-     * or a truncated one, is discarded and the scan rebuilds it.
-     */
-    private fun restoreMediaClipsFromDisk(settings: MediaScreensaverSettings) {
-        val file = mediaClipsCacheFile()
-        if (!file.isFile) return
-        val started = SystemClock.uptimeMillis()
-        val clips = try {
-            MediaClipStore.decode(file.readText(), settings.mediaRootKey)
-        } catch (error: Throwable) {
-            Diag.w(TAG, "media| disk_cache read failed", error)
-            null
-        }
-        if (clips == null) {
-            Diag.i(TAG, "media| disk_cache miss")
-            return
-        }
-        mediaClipsCacheRoot = settings.mediaRootKey
-        mediaClipsCache = clips
-        mediaClipsCacheFresh = false
-        Diag.i(TAG, "media| disk_cache " + clipSummary(clips) +
-            " took=" + (SystemClock.uptimeMillis() - started) + "ms size=" + file.length())
-    }
+    private fun restoreRomIndexFromDisk(settings: MediaScreensaverSettings): Boolean =
+        mediaCache.restoreRomIndexFromDisk(settings)
 
-    /**
-     * ID-007 R2 批 1: 从 `rom_index.tsv` 恢复启动索引。header 版本或 rootKey（媒体根 / ROM 根 /
-     * ES-DE 应用数据目录）不匹配、文件缺失时返回 false，由调用方在后台线程重建。
-     */
-    private fun restoreRomIndexFromDisk(settings: MediaScreensaverSettings): Boolean {
-        if (!MediaStorageAccess.hasAccess(this)) {
-            romIndex = RomIndex.EMPTY
-            Diag.i(TAG, "launch| index skip=no_access plans=0")
-            return true
-        }
-        val file = RomIndexStore.file(filesDir)
-        if (!file.isFile) return false
-        val roots = RomIndexBuilder.resolveRoots(settings.rootDirectory, settings.tianmaRootDirectory)
-        val started = SystemClock.uptimeMillis()
-        val index = try {
-            RomIndexStore.decode(file.readText(), roots.key)
-        } catch (error: Throwable) {
-            Diag.w(TAG, "launch| index cache read failed", error)
-            null
-        }
-        if (index == null) {
-            Diag.i(TAG, "launch| index cache miss")
-            return false
-        }
-        romIndex = index
-        mainHandler.post { refreshLaunchVisual() }
-        Diag.i(TAG, "launch| index restored plans=" + index.size +
-            " took=" + (SystemClock.uptimeMillis() - started) + "ms size=" + file.length())
-        return true
-    }
+    private fun rebuildRomIndex(settings: MediaScreensaverSettings) =
+        mediaCache.rebuildRomIndex(settings)
 
-    /**
-     * ID-007 R2 批 1: 在媒体扫描线程重建 GBA 精确映射索引并落盘。首版只解析 ES-DE
-     * `gamelists/gba/gamelist.xml` 与天马 `Roms/GBA/metadata.pegasus.txt`；权限缺失给空索引。
-     */
-    private fun rebuildRomIndex(settings: MediaScreensaverSettings) {
-        if (!MediaStorageAccess.hasAccess(this)) {
-            romIndex = RomIndex.EMPTY
-            Diag.i(TAG, "launch| index skip=no_access plans=0")
-            return
-        }
-        val started = SystemClock.uptimeMillis()
-        val result = try {
-            RomIndexBuilder.buildAndResolve(
-                settings.rootDirectory,
-                settings.tianmaRootDirectory,
-                hasStorageAccess = true,
-            )
-        } catch (error: Throwable) {
-            Diag.w(TAG, "launch| index build failed", error)
-            return
-        }
-        romIndex = result.index
-        mainHandler.post { refreshLaunchVisual() }
-        if (!RomIndexStore.persist(filesDir, result.roots.key, result.index)) {
-            Diag.w(TAG, "launch| index write failed")
-        }
-        Diag.i(TAG, "launch| index " + result.index.stats.summary() +
-            " took=" + (SystemClock.uptimeMillis() - started) + "ms")
-    }
+    internal fun prewarmMediaClips(settings: MediaScreensaverSettings, force: Boolean = false) =
+        mediaCache.prewarmMediaClips(settings, force)
 
-    private fun prewarmMediaClips(settings: MediaScreensaverSettings, force: Boolean = false) {
-        val key = settings.mediaRootKey
-        if (mediaClipsScanning) return
-        if (!force && mediaClipsCacheRoot == key && mediaClipsCache != null && mediaClipsCacheFresh) {
-            return
-        }
-        mediaClipsCacheRoot = key
-        mediaClipsScanning = true
-        mediaScanExecutor.execute { scanMediaClips(settings, key) }
-    }
+    private val mediaScreensaver = MediaScreensaverController(this)
 
-    /**
-     * 1.7.3 (025): incremental walk. Platforms whose folder tree still matches the manifest are
-     * copied from the previous snapshot, so a run with nothing changed touches no media folder and
-     * no game directory. The result refreshes both the snapshot and the manifest.
-     */
-    private fun scanMediaClips(settings: MediaScreensaverSettings, key: String) {
-        val started = SystemClock.uptimeMillis()
-        val rootDir = settings.rootDirectory
-        val tianma = settings.tianmaRootDirectory
-        val manifestFile = MediaScanManifest.file(filesDir)
-        val previous = mediaClipsCache
-        val unchanged = if (previous.isNullOrEmpty()) {
-            emptySet()
-        } else {
-            MediaScanManifest.unchanged(rootDir, tianma, MediaScanManifest.load(manifestFile))
-        }
-        val scanned = try {
-            MediaLibrary.scanAll(rootDir, tianma, emptySet(), previous, unchanged)
-        } catch (cancelled: java.util.concurrent.CancellationException) {
-            Diag.i(TAG, "media| prewarm cancelled")
-            mainHandler.post { mediaClipsScanning = false }
-            return
-        } catch (error: RuntimeException) {
-            Diag.w(TAG, "media| prewarm failed", error)
-            mainHandler.post { mediaClipsScanning = false }
-            return
-        }
-        if (scanned.isNotEmpty()) {
-            try {
-                persistMediaClips(key, scanned)
-                MediaScanManifest.save(
-                    manifestFile,
-                    MediaScanManifest.entriesFor(rootDir, tianma, scanned, System.currentTimeMillis()),
-                )
-            } catch (error: Throwable) {
-                Diag.w(TAG, "media| disk_cache write failed", error)
-            }
-        }
-        rebuildRomIndex(settings)
-        mainHandler.post {
-            mediaClipsScanning = false
-            mediaClipsCache = scanned
-            mediaClipsCacheFresh = true
-            Diag.i(TAG, "media| sources prewarm " + clipSummary(scanned) +
-                " took=" + (SystemClock.uptimeMillis() - started) + "ms unchanged=" + unchanged.size)
-            // 扫完了而锁屏还亮着（冷启后第一次锁屏）：直接补上媒体开场，不用等下一次唤醒。
-            if (scanned.isNotEmpty() && !mediaActive && lockCycleState.isLocked &&
-                !unlockPending && isScreenInteractive()
-            ) {
-                startMediaPlayback()
-            }
-        }
-    }
+    internal fun startMediaPlayback() = mediaScreensaver.startMediaPlayback()
 
-    private fun mediaLayoutParams(): FrameLayout.LayoutParams =
-        FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
+    private fun mediaLayoutParams(): FrameLayout.LayoutParams = mediaScreensaver.mediaLayoutParams()
 
-    private fun startMediaPlayback() {
-        Diag.i(TAG, "media| start active=" + mediaActive + " locked=" + lockCycleState.isLocked +
-            " pending=" + unlockPending + " interactive=" + isScreenInteractive())
-        if (mediaActive) return
-        if (!lockCycleState.isLocked || unlockPending || !isScreenInteractive()) return
-        val settings = MediaScreensaverSettingsStore.load(this)
-        if (!settings.enabled || !MediaStorageAccess.hasAccess(this)) {
-            Diag.i(TAG, "media| start blocked enabled=" + settings.enabled +
-                " access=" + MediaStorageAccess.hasAccess(this))
-            return
-        }
-        if (!ensureMediaViews()) return
-        if (mediaFadeToOffPending) {
-            // A previous auto-off ramp left the black film up; clear it so the carousel does
-            // not start on a black panel.
-            mediaFadeToOffPending = false
-            mediaDimAnimator?.cancel()
-            mediaDimAnimator = null
-            lockScrimView?.animate()?.cancel()
-            lockScrimView?.alpha = 0f
-            setWakeWindowsBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
-        }
-        mediaDimmed = false
-        if (mediaClips.isEmpty()) {
-            // Both libraries merged (ES-DE + 天马G): the pre-laid seam for 1.6 multi-source.
-            val cached = mediaClipsCache
-            if (cached != null && mediaClipsCacheRoot == settings.mediaRootKey) {
-                mediaClips = cached
-                // 1.8.8 (058): no cursor reset here — a warm cache must continue where the last
-                // lock stopped. A different cache (new scan / filter) changes the source identity
-                // and nextRotationClip() rebuilds the order on its own.
-                Diag.i(TAG, "media| sources cache " + clipSummary(mediaClips))
-            } else {
-                // 不在这里扫：2705 个目录 4.4 s，全花在唤醒前的黑屏里。锁屏照常出来，后台扫完再开场。
-                prewarmMediaClips(settings)
-                Diag.i(TAG, "media| cold_scan_skipped")
-                return
-            }
-        }
-        if (mediaClips.isEmpty()) return
+    private fun showNextMediaClip(settings: MediaScreensaverSettings) =
+        mediaScreensaver.showNextMediaClip(settings)
 
-        mediaActive = true
-        mediaPresentationStarted = false
-        mediaAutoOffScheduled = false
-        mediaContainer?.apply {
-            animate().cancel()
-            // 1.5b: INVISIBLE, not GONE - see ensureMediaViews().
-            visibility = View.INVISIBLE
-            alpha = 0f
-        }
-        showNextMediaClip(settings)
-        mainHandler.removeCallbacks(mediaRotationWatchdog)
-        mainHandler.postDelayed(mediaRotationWatchdog, MEDIA_ROTATION_WATCHDOG_MS)
-    }
+    private fun showMediaInfo(settings: MediaScreensaverSettings, clip: MediaClip, fadeMs: Int) =
+        mediaScreensaver.showMediaInfo(settings, clip, fadeMs)
 
-    private fun showNextMediaClip(settings: MediaScreensaverSettings) {
-        if (!mediaActive) return
-        val rotation = mediaRotation(settings)
-        if (rotation.isEmpty()) return
-        cancelAdvance()
-        // Keep the last frame of the outgoing video on screen while the next cover decodes;
-        // clearing it here left a black hole between two clips.
-        pauseMediaVideo()
-        startFrameTrace("clip", 2_600L)
-        val clip = nextRotationClip(rotation) ?: return
-        currentClip = clip
-        val generation = ++mediaDecodeGeneration
-        mediaDecoder.execute {
-            val bitmap = try {
-                decodeSampledBitmap(clip.cover.absolutePath)
-            } catch (error: Throwable) {
-                null
-            }
-            val logo = clip.logo?.let { file ->
-                try {
-                    decodeSampledBitmap(file.absolutePath, maxDimension = dp(240))?.let { decoded ->
-                        MediaArtwork.withDropShadow(decoded, dp(6), dp(3), 0x99)
-                    }
-                } catch (error: Throwable) {
-                    null
-                }
-            }
-            // Corner props are decoded at the same time as the cover so they can cross fade
-            // on the same timeline. A missing render just yields null, which hides the corner.
-            val boxArtBitmap = clip.box3d?.let { file ->
-                try {
-                    decodeSampledBitmap(file.absolutePath, maxDimension = dp(360))
-                } catch (error: Throwable) {
-                    null
-                }
-            }
-            val physicalBitmap = clip.physical?.let { file ->
-                try {
-                    decodeSampledBitmap(file.absolutePath, maxDimension = dp(360))
-                } catch (error: Throwable) {
-                    null
-                }
-            }
-            mainHandler.post {
-                if (!mediaActive || generation != mediaDecodeGeneration) {
-                    return@post
-                }
-                if (bitmap == null) {
-                    // A corrupt or unsupported cover must not hide the home icon.
-                    scheduleAdvance(500L)
-                    return@post
-                }
-                showMediaCover(settings, clip, bitmap, logo, boxArtBitmap, physicalBitmap)
-            }
-        }
-    }
+    private fun noteMediaKeyPress() = mediaScreensaver.noteMediaKeyPress()
 
-    /**
-     * 1.5.19: the carousel plays either stills or footage. In VIDEOS mode only clips that ship a
-     * usable file take part; if the library has no footage at all, fall back to every clip rather
-     * than leaving the screen empty.
-     */
-    private fun mediaRotation(settings: MediaScreensaverSettings): List<MediaClip> {
-        val byPlatform = platformFiltered(settings.platformFilter)
-        if (settings.playbackMode != MediaPlaybackMode.VIDEOS) return bucketRotation(byPlatform)
-        val source = byPlatform
-        // 1.8.8 (058): footage used to be played in plain scan order, which is why the same few
-        // videos kept coming back. It now goes through the same aspect-ratio runs as stills.
-        footageClips?.let { cached -> if (footageClipsSource === source) return bucketRotation(cached) }
-        val filtered = source.filter { it.video?.isFile == true }
-        if (filtered.isEmpty()) return bucketRotation(source)
-        footageClips = filtered
-        footageClipsSource = source
-        return bucketRotation(filtered)
-    }
+    private fun noteWallpaperKeyPress() = mediaScreensaver.noteWallpaperKeyPress()
 
-    /**
-     * 1.7.3 (027): stills play one aspect ratio at a time.
-     *
-     * The library mixes 4:3 console captures, 16:9 arcade art and the occasional square box cover;
-     * playing it in scan order made every second step re-letterbox the screen. [MediaBuckets]
-     * clusters the clips and hands back a run order, cached until the source list changes.
-     */
-    private fun bucketRotation(source: List<MediaClip>, fresh: Boolean = false): List<MediaClip> {
-        if (source.isEmpty()) return source
-        if (!fresh) bucketClips?.let { cached -> if (bucketClipsSource === source) return cached }
-        val ordered = MediaBuckets.order(source)
-        bucketClips = ordered
-        bucketClipsSource = source
-        Diag.i(
-            TAG,
-            "media| bucket order clips=" + ordered.size +
-                " ratios=" + MediaBuckets.bucketsSummary(ordered) +
-                if (fresh) " shuffled=1" else "",
-        )
-        return ordered
-    }
+    internal fun fadeMediaDotsOut() = mediaScreensaver.fadeMediaDotsOut()
 
-    /**
-     * 1.8.8 (058): the next clip of the session-long rotation.
-     *
-     * The order is rebuilt only when the source list changes identity (new scan, different
-     * platform filter, switched playback mode); otherwise the cursor just keeps walking, so a
-     * 2 700-clip library lasts many locks instead of replaying the first bucket each time. When a
-     * lap finishes the same source is re-bucketed, which reshuffles the runs, so the next lap is
-     * not a carbon copy of the previous one.
-     */
-    private fun nextRotationClip(base: List<MediaClip>): MediaClip? {
-        // showNextMediaClip already passes the ordered rotation, so the first lock only records the
-        // identity; an unchanged source keeps walking instead of re-bucketing every lock.
-        if (rotationOrderSource !== base) {
-            rotationOrderSource = base
-            rotationOrder = base
-            rotationCursor = 0
-        }
-        var order = rotationOrder ?: base
-        if (order.isEmpty()) return null
-        if (rotationCursor >= order.size) {
-            order = bucketRotation(base, fresh = true)
-            rotationOrder = order
-            rotationCursor = 0
-            Diag.i(TAG, "media| rotation wrap clips=" + order.size)
-        }
-        val clip = order[rotationCursor]
-        rotationCursor += 1
-        mediaClipIndex = rotationCursor
-        return clip
-    }
+    private fun fadeOutMediaForUnlock() = mediaScreensaver.fadeOutMediaForUnlock()
 
-    /**
-     * 1.6 平台过滤 applies to the already scanned library rather than to the scan itself: the
-     * snapshot on disk stays complete, so toggling a platform costs a list filter instead of
-     * another 5 s pass over 2705 folders. An empty selection means every platform; a selection
-     * that matches nothing is honoured as "nothing to show" (1.8.6, 079 / Q1=B) — the lock screen
-     * keeps its own UI instead of rotating, so the user never gets a black frame.
-     */
-    private fun platformFiltered(filter: Set<String>): List<MediaClip> {
-        val source = mediaClips
-        if (filter.isEmpty()) return source
-        if (platformClipsSource === source && platformClipsFilter == filter) {
-            return platformClips ?: source
-        }
-        val filtered = source.filter { MediaLibrary.matchesFilter(it, filter) }
-        // 1.8.6 (079, Q1=B): an empty result is a real answer, not a reason to fall back. The
-        // carousel simply does not open; the lock screen keeps its clock, hint and dots, so the
-        // user sees the normal lock screen instead of a black frame.
-        platformClips = filtered
-        platformClipsSource = source
-        platformClipsFilter = filter
-        Diag.i(TAG, "media| platform_filter " + filter + " clips=" + filtered.size)
-        return filtered
-    }
+    private fun resetVideoScaleCache() = mediaScreensaver.resetVideoScaleCache()
 
-    private fun showMediaCover(
-        settings: MediaScreensaverSettings,
-        clip: MediaClip,
-        bitmap: Bitmap,
-        logo: Bitmap?,
-        boxArtBitmap: Bitmap?,
-        physicalBitmap: Bitmap?,
-    ) {
-        Diag.i(TAG, "media| clip bucket=" + MediaBuckets.label(clip) + " " + clip.title)
-        val fadeMs = settings.coverFadeMs.coerceAtLeast(1)
-        // The whole layer is revealed by fading the container in, so the very first clip must
-        // already sit inside it at full alpha. Fading the cover in as well would double the
-        // duration and leave a visible dark gap where the home icon used to be.
-        val firstClip = !mediaPresentationStarted
-        // One decision, made once per clip: with the images-only switch on (or with no video in
-        // the clip) this is a still, otherwise it is footage. There is no "still, then video"
-        // flavour any more — the poster is never shown for a video clip.
-        val video = clip.video?.takeIf {
-            settings.playbackMode == MediaPlaybackMode.VIDEOS && it.isFile
-        }
+    private fun applyVideoScale(view: android.view.TextureView) = mediaScreensaver.applyVideoScale(view)
 
-        fun present(showCover: Boolean) {
-            // ID-007 R2: presentedClip 只在真正呈现时赋值，避免把解码中/失败的条目当成当前帧。
-            presentedClip = clip
-            beginMediaPresentation(settings, fadeMs)
-            refreshLaunchVisual()
-            showMediaBackdrop(bitmap, settings.blurBackground, firstClip, fadeMs)
-            if (showCover) showMediaCoverBitmap(bitmap, firstClip, fadeMs)
-            showMediaInfo(settings, clip, fadeMs)
-            showMediaLogo(settings.showLogo, logo, fadeMs)
-            // Corner props fade on the cover's timeline so the whole frame changes as one image.
-            // 1.5.11: they are switchable; switching them off only parks both layers at alpha 0.
-            // 1.6.1: on/off follows the assignment, wherever that corner happens to be now.
-            if (settings.showBoxArt) {
-                box3dArt?.show(boxArtBitmap, firstClip, fadeMs)
-            } else {
-                box3dArt?.reset()
-            }
-            if (settings.showCartArt) {
-                physicalArt?.show(physicalBitmap, firstClip, fadeMs)
-            } else {
-                physicalArt?.reset()
-            }
-            if (firstClip || (boxArtBitmap == null && physicalBitmap == null)) {
-                Diag.i(
-                    TAG,
-                    "media| corners box=" + (boxArtBitmap != null) +
-                        " phys=" + (physicalBitmap != null) +
-                        " views=" + (box3dArt != null) + "/" + (physicalArt != null) +
-                        " seats=" + settings.corners().entries.joinToString(",") { (corner, item) ->
-                            corner.name + "=" + item.name
-                        } +
-                        " clip=" + clip.title,
-                )
-            }
-        }
+    private fun fadeOutMediaAudio(durationMs: Long = MEDIA_VIDEO_FADE_OUT_MS) =
+        mediaScreensaver.fadeOutMediaAudio(durationMs)
 
-        // Scanlines are parked: the slideshow only shows stills, so the effect added nothing
-        // but a visible texture. The view stays attached and hidden so it can be revived.
-        if (video != null) {
-            // Footage: keep the layer attached but invisible so the TextureView has a surface,
-            // decode the first frame while the still lock screen is what the panel shows, then
-            // reveal the layer with the picture already inside it. Nothing else is presented for
-            // this clip, so no poster can flash by on the way in (user report 2026-11-15).
-            // 1.5b: only the FIRST clip of a presentation parks the layer at alpha 0. Doing it
-            // for every clip hid the whole composition for as long as the next player prepared
-            // and nothing brought it back until the 2 s watchdog healed it — the "few black frames
-            // between two videos". From the second clip on the layer stays visible and keeps the
-            // outgoing frame, so the new first frame replaces it in one cut, as 1.4.3 did.
-            val mediaLayer = mediaContainer
-            if (!mediaPresentationStarted) {
-                mediaLayer?.apply {
-                    animate().cancel()
-                    alpha = 0f
-                    visibility = View.VISIBLE
-                }
-            } else if (mediaLayer != null &&
-                (mediaLayer.visibility != View.VISIBLE || mediaLayer.alpha < 1f)
-            ) {
-                mediaLayer.animate().cancel()
-                mediaLayer.visibility = View.VISIBLE
-                mediaLayer.alpha = 1f
-            }
-            pendingClipPresentation = { present(showCover = false) }
-            if (playMediaVideo(video, settings)) return
-            pendingClipPresentation = null
-        }
+    private fun stopMediaVideo() = mediaScreensaver.stopMediaVideo()
 
-        present(showCover = true)
-        // The video layer sits above the covers, so a still clip has to take it away: otherwise
-        // the frozen last frame of the outgoing video stays on top of the cover that is fading in
-        // and the carousel looks stuck (a still after a video never showed up). Fading it out on
-        // the cover's own timeline also keeps video → still from cutting.
-        if (video != null || (mediaVideoView?.alpha ?: 0f) > 0f) {
-            fadeOutMediaVideo(fadeMs.toLong())
-        }
-        if (video != null) {
-            // The clip has a video the player could not open: fall back to its still, but cross
-            // fade the outgoing footage instead of cutting to black.
-            scheduleAdvance(settings.coverSeconds * 1000L)
-        }
-    }
-
-    private fun showMediaCoverBitmap(
-        bitmap: Bitmap,
-        firstClip: Boolean,
-        fadeMs: Int,
-    ) {
-        val views = mediaCoverViews ?: return
-        if (firstClip) {
-            views.forEach { view ->
-                view.animate().cancel()
-                view.alpha = 0f
-            }
-            val current = views[activeCoverIndex]
-            current.setImageBitmap(bitmap)
-            current.alpha = 1f
-            return
-        }
-        val nextIndex = 1 - activeCoverIndex
-        val next = views[nextIndex]
-        val current = views[activeCoverIndex]
-        // Fill the hidden layer before fading it in: making it visible first would flash the
-        // previous cover for one frame.
-        next.animate().cancel()
-        next.setImageBitmap(bitmap)
-        next.alpha = 0f
-        next.animate().alpha(1f).setDuration(fadeMs.toLong()).start()
-        current.animate().cancel()
-        current.animate().alpha(0f).setDuration(fadeMs.toLong()).start()
-        activeCoverIndex = nextIndex
-    }
-
-    private fun beginMediaPresentation(settings: MediaScreensaverSettings, fadeMs: Int) {
-        Diag.i(TAG, "media| begin started=" + mediaPresentationStarted +
-            " container=" + mediaContainer?.visibility + "/" + mediaContainer?.alpha +
-            " video=" + (mediaVideoView?.let { "" + it.width + "x" + it.height }))
-        if (mediaPresentationStarted) return
-        mediaPresentationStarted = true
-        startFrameTrace("media", 1_800L)
-        startFlashGuard("media", 2_400L)
-        // Cross fade the home icon out while the media layer fades in. Cutting the icon to 0
-        // first leaves one or two nearly black frames before the cover reaches the screen,
-        // which reads as a blink on the real device.
-        val durationMs = fadeMs.toLong()
-        lockHomeIconView?.apply {
-            animate().cancel()
-            animate().alpha(0f).setDuration(durationMs).start()
-        }
-        mediaContainer?.apply {
-            animate().cancel()
-            visibility = View.VISIBLE
-            alpha = 0f
-            animate().alpha(1f).setDuration(durationMs).start()
-        }
-        setMediaDetailScrim(true)
-        settleRevealForMedia()
-        // The wallpaper stays underneath until the media layer is opaque. Cutting it to 0 here
-        // left the near-black root background as the only composited layer for the first frames
-        // of the fade, which reads as "a few black frames" in the middle of the wake (1.5b).
-        // 1.5b: fading it out on the container's own timeline turns the wake into one cross fade
-        // (no lit-panel-to-dark step at the end, no dark rim parked under the artwork).
-        crossFadeWallpaperOut(durationMs)
-        val centerFade = fadeMs.toLong()
-        lockHintView?.apply {
-            animate().cancel()
-            animate().alpha(0f).setDuration(centerFade).start()
-        }
-        lockSwipeHintView?.apply {
-            animate().cancel()
-            animate().alpha(0f).setDuration(centerFade).start()
-        }
-        progressView?.apply {
-            animate().cancel()
-            animate().alpha(0f).setDuration(centerFade).start()
-        }
-        // The clock and battery at the top would collide with the artwork labels, so the media
-        // layer owns the top edge while the carousel runs.
-        lockStatusBarView?.apply {
-            animate().cancel()
-            animate().alpha(0f).setDuration(centerFade).start()
-        }
-        cancelAutoScreenOff()
-        scheduleMediaAutoOff(settings)
-    }
-
-    /**
-     * (Re)arms the dim and sleep timers. Re-arming after an interaction keeps the countdown
-     * honest: a key press buys a full cycle of bright screen again.
-     */
-    private fun scheduleMediaAutoOff(settings: MediaScreensaverSettings) {
-        mainHandler.removeCallbacks(mediaSleepTick)
-        mainHandler.removeCallbacks(dimMediaScreensaver)
-        mainHandler.removeCallbacks(autoOffMediaScreensaver)
-        mediaAutoOffScheduled = false
-        mediaDimApplied = false
-        if (settings.keepScreenOn) {
-            mediaSleepAnchorAt = 0L
-            return
-        }
-        mediaAutoOffScheduled = true
-        mediaSleepAnchorAt = SystemClock.uptimeMillis()
-        Diag.i(TAG, "media| sleep_armed total=" + settings.autoOffSeconds + "s")
-        mainHandler.postDelayed(mediaSleepTick, MEDIA_SLEEP_TICK_MS)
-    }
-
-    private fun showMediaInfo(
-        settings: MediaScreensaverSettings,
-        clip: MediaClip,
-        fadeMs: Int,
-    ) {
-        val views = mediaInfoViews ?: return
-        infoClip = clip
-        if (!settings.showGameInfo) {
-            views.forEach { view ->
-                view.animate().cancel()
-                view.animate().alpha(0f).setDuration(fadeMs.toLong()).start()
-            }
-            return
-        }
-        val nextIndex = 1 - activeInfoIndex
-        val next = views[nextIndex]
-        val current = views[activeInfoIndex]
-        next.animate().cancel()
-        next.text = buildMediaInfoText(settings, clip)
-        next.alpha = 0f
-        next.animate().alpha(1f).setDuration(fadeMs.toLong()).start()
-        current.animate().cancel()
-        current.animate().alpha(0f).setDuration(fadeMs.toLong()).start()
-        activeInfoIndex = nextIndex
-    }
-
-    /**
-     * Platform label on top, game name underneath. The label is the larger of the two lines so
-     * it reads as a caption for the screen; a bigger game name above a smaller label made the
-     * two lines look like one wrapped title.
-     */
-    private fun buildMediaInfoText(
-        settings: MediaScreensaverSettings,
-        clip: MediaClip,
-    ): CharSequence {
-        // 1.6: 平台名与游戏名都优先用中文（天马G metadata.pegasus.txt 与内置映射）；
-        // 没收录的平台名此前是原样大写，这里保持同样观感。
-        val builder = SpannableStringBuilder(MediaLibrary.platformLabel(this, clip.system).uppercase(Locale.US))
-        val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        // A real condensed-bold face instead of a synthetic bold on the regular one: the fake
-        // weight smeared the thin strokes and made the line look grey at 1.5x. The Typeface
-        // constructor needs API 28; older devices keep the string family plus a fake bold.
-        val platformEnd = builder.length
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            builder.setSpan(
-                TypefaceSpan(Typeface.create("sans-serif-condensed", Typeface.BOLD)),
-                0,
-                platformEnd,
-                flags,
-            )
-        } else {
-            builder.setSpan(TypefaceSpan("sans-serif-condensed"), 0, platformEnd, flags)
-            builder.setSpan(StyleSpan(Typeface.BOLD), 0, platformEnd, flags)
-        }
-        builder.setSpan(RelativeSizeSpan(1.5f), 0, builder.length, flags)
-        builder.setSpan(ForegroundColorSpan(Color.WHITE), 0, builder.length, flags)
-        builder.append("\n")
-        builder.append(clip.displayTitle.ifEmpty { clip.title }.uppercase(Locale.US))
-        // 1.8.9 (083): the heart is the last glyph of the last line, so the tap hit test only has
-        // to look at the final character. Hollow means "not favourited yet"; both glyphs keep the
-        // same advance width, so toggling never shifts the name.
-        if (settings.favoriteEnabled) {
-            builder.append("  ")
-            val heartStart = builder.length
-            builder.append(if (MediaFavorites.isFavorite(this, clip)) "\u2665" else "\u2661")
-            builder.setSpan(
-                ForegroundColorSpan(FAVORITE_HEART_COLOR),
-                heartStart,
-                builder.length,
-                flags,
-            )
-            builder.setSpan(RelativeSizeSpan(1.15f), heartStart, builder.length, flags)
-        }
-        return builder
-    }
-
-    private fun showMediaLogo(show: Boolean, logo: Bitmap?, fadeMs: Int) {
-        val views = mediaLogoViews ?: return
-        val durationMs = fadeMs.toLong()
-        if (!show || logo == null) {
-            views.forEach { view ->
-                view.animate().cancel()
-                view.animate().alpha(0f).setDuration(durationMs).start()
-            }
-            return
-        }
-        val nextIndex = 1 - activeLogoIndex
-        val next = views[nextIndex]
-        val current = views[activeLogoIndex]
-        next.animate().cancel()
-        next.setArtwork(logo)
-        next.alpha = 0f
-        next.animate().alpha(1f).setDuration(durationMs).start()
-        current.animate().cancel()
-        current.animate().alpha(0f).setDuration(durationMs).start()
-        activeLogoIndex = nextIndex
-    }
-
-    /**
-     * Swaps the blurred backdrop through two fixed layers. Both layers exist before the first
-     * cover is shown and only their alpha moves, so a swap never relayouts or repaints the
-     * layer at full opacity in one frame.
-     */
-    private fun showMediaBackdrop(
-        bitmap: Bitmap,
-        blur: Boolean,
-        firstClip: Boolean,
-        fadeMs: Int,
-    ) {
-        val views = mediaBackdropViews ?: return
-        val durationMs = fadeMs.toLong()
-        if (!blur) {
-            views.forEach { view ->
-                view.animate().cancel()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    view.setRenderEffect(null)
-                }
-                view.animate().alpha(0f).setDuration(durationMs).start()
-            }
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            blur != backdropBlurInstalled
-        ) {
-            // Install the blur once per layer. Rebuilding the effect on every cover change
-            // recreated the render node and contributed to the flash on each swap.
-            views.forEach { view ->
-                view.setRenderEffect(
-                    if (blur) {
-                        RenderEffect.createBlurEffect(60f, 60f, Shader.TileMode.CLAMP)
-                    } else {
-                        null
-                    },
-                )
-            }
-            backdropBlurInstalled = blur
-        }
-        if (firstClip) {
-            val view = views[activeBackdropIndex]
-            view.animate().cancel()
-            view.setImageBitmap(bitmap)
-            view.alpha = 0f
-            view.animate().alpha(MEDIA_BACKDROP_ALPHA).setDuration(MEDIA_BACKDROP_FADE_MS).start()
-            views[1 - activeBackdropIndex].alpha = 0f
-            return
-        }
-        val nextIndex = 1 - activeBackdropIndex
-        val next = views[nextIndex]
-        val current = views[activeBackdropIndex]
-        next.animate().cancel()
-        next.setImageBitmap(bitmap)
-        next.alpha = 0f
-        next.animate().alpha(MEDIA_BACKDROP_ALPHA).setDuration(durationMs).start()
-        current.animate().cancel()
-        current.animate().alpha(0f).setDuration(durationMs).start()
-        activeBackdropIndex = nextIndex
-    }
-
-    private fun decodeSampledBitmap(path: String, maxDimension: Int = 1280): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        // Sample on the longest edge: media art is rarely square, and requiring both edges to
-        // exceed the limit (the old rule) over decoded wide marquees and 3D boxes.
-        val longest = maxOf(bounds.outWidth, bounds.outHeight)
-        var sample = 1
-        while (longest / (sample * 2) >= maxDimension) {
-            sample *= 2
-        }
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        return runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull()
-    }
-
-    private fun noteMediaKeyPress() {
-        // The centre of the screen is empty while the carousel runs, so the dots are shown on
-        // demand instead of following every press. The rotation pauses at the same time so a
-        // cover change cannot land in the middle of a triple press.
-        brightenMediaForInteraction()
-        val dots = progressView ?: return
-        mediaDotsShown = true
-        mediaDotsCount = pressCounter.count
-        renderMediaDots(mediaDotsCount)
-        dots.animate().cancel()
-        dots.animate().alpha(1f).setDuration(MEDIA_DOTS_FADE_MS).start()
-        mainHandler.removeCallbacks(resumeMediaRotation)
-        mainHandler.removeCallbacks(mediaDotsStep)
-        cancelAdvance()
-        mainHandler.postDelayed(mediaDotsStep, MEDIA_KEY_IDLE_MS)
-    }
-
-    /**
-     * 1.5.11: wallpaper presses animate the dots on the same schedule the carousel uses. The row
-     * already lit up one dot per press, but the idle window then blanked it in one step, which
-     * read as the stepping feedback being broken outside the carousel.
-     */
-    private fun noteWallpaperKeyPress() {
-        val dots = progressView ?: return
-        pressDotsShown = true
-        pressDotsCount = pressCounter.count
-        renderMediaDots(pressDotsCount)
-        dots.animate().cancel()
-        dots.animate().alpha(1f).setDuration(MEDIA_DOTS_FADE_MS).start()
-        mainHandler.removeCallbacks(pressDotsStep)
-        mainHandler.postDelayed(pressDotsStep, MEDIA_KEY_IDLE_MS)
-    }
-
-    /**
-     * A dimmed panel has to come back as soon as a key is pressed. The dots are the only feedback
-     * a press gets, and drawing them on a 6% panel is the same as not showing them at all.
-     */
-    private fun brightenMediaForInteraction() {
-        if (!mediaActive) return
-        val scrim = lockScrimView ?: return
-        val dimmed = mediaDimmed || mediaFadeToOffPending || scrim.alpha > 0.01f
-        if (dimmed) {
-            mediaDimmed = false
-            mediaFadeToOffPending = false
-            mediaDimAnimator?.cancel()
-            mediaDimAnimator = null
-            scrim.animate().cancel()
-            scrim.animate().alpha(0f).setDuration(MEDIA_BRIGHTEN_MS).start()
-        }
-        // Every press buys a full cycle again, dimmed or not: the countdown belongs to the
-        // user's last interaction, not to when the carousel started.
-        scheduleMediaAutoOff(MediaScreensaverSettingsStore.load(this))
-    }
-
-    private fun fadeMediaDotsOut() {
-        val dots = progressView ?: return
-        dots.animate().cancel()
-        dots.animate().alpha(0f).setDuration(MEDIA_DOTS_FADE_MS).start()
-    }
-
-    private fun settleRevealForMedia() {
-        // The reveal timeline rewrites the alpha of the hint, swipe hint and dots on every
-        // frame. With a start delay of 0 the carousel begins inside that window, so the
-        // timeline has to be stopped before the centre can fade out; otherwise the two
-        // animations overwrite each other and the text flickers.
-        lockRevealInProgress = false
-        mainHandler.removeCallbacks(finishLockReveal)
-        revealTimelineAnimator?.cancel()
-        revealTimelineAnimator = null
-        lockContentView?.alpha = 1f
-        lockDetailView?.alpha = 1f
-        lockStatusBarView?.alpha = 1f
-        setBackgroundLayerAlpha(1f)
-    }
-
-    private fun setMediaDetailScrim(enabled: Boolean) {
-        if (!enabled) {
-            lockDetailView?.background = null
-            return
-        }
-        lockDetailView?.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x99000000.toInt(), 0x00000000, 0x00000000, 0x99000000.toInt()),
-        )
-    }
-
-    private fun fadeOutMediaForUnlock() {
-        // 启动过渡垫期间保持锁屏原画面不透明；媒体清理交给 finishUnlock -> hideLockOverlay。
-        if (launchHoldPending) return
-        if (!mediaActive && !mediaPresentationStarted) return
-        mediaActive = false
-        if (mediaFadeToOffPending) {
-            mediaFadeToOffPending = false
-            mediaDimAnimator?.cancel()
-            mediaDimAnimator = null
-            setWakeWindowsBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
-        }
-        // The dim film belongs to the carousel; leaving it up would keep the static lock
-        // screen dark after an unlock.
-        lockScrimView?.animate()?.cancel()
-        lockScrimView?.alpha = 0f
-        mediaDimmed = false
-        mediaDecodeGeneration++
-        cancelAdvance()
-        stopMediaVideo()
-        mainHandler.removeCallbacks(mediaSleepTick)
-        mainHandler.removeCallbacks(dimMediaScreensaver)
-        mainHandler.removeCallbacks(autoOffMediaScreensaver)
-        mediaAutoOffScheduled = false
-        val container = mediaContainer
-        if (container == null || container.visibility != View.VISIBLE) {
-            stopMediaScreensaver(restoreContent = false)
-            return
-        }
-        container.animate().cancel()
-        container.animate()
-            .alpha(0f)
-            .setDuration(UNLOCK_MEDIA_FADE_MS)
-            .withEndAction {
-                stopMediaScreensaver(restoreContent = false, restoreIcon = false)
-            }
-            .start()
-        // The reverse of the same cross fade: the wallpaper comes back on the container's
-        // timeline, so an unlock never shows a frame of bare root background in between. Any
-        // pending hard hide has to be dropped first or it fires in the middle of the fade back in.
-        mainHandler.removeCallbacks(hideWallpaperUnderMedia)
-        lockBackgroundImageView?.apply {
-            animate().cancel()
-            animate().alpha(1f).setDuration(UNLOCK_MEDIA_FADE_MS).start()
-        }
-    }
-
-    /** Forgets the matrix that was last applied, so the next [applyVideoScale] recomputes. */
-    private fun resetVideoScaleCache() {
-        videoScaleWidth = -1
-        videoScaleHeight = -1
-        videoScaleSourceWidth = -1
-        videoScaleSourceHeight = -1
-        videoScaleFit = false
-    }
-
-    /**
-     * Plays [file] in the video layer and returns whether the clip is now driving the carousel.
-     *
-     * The cover of the same clip stays underneath until the first video frame is rendered: the
-     * other order left a black flash where the artwork had just been. A clip without a usable
-     * video (or a codec the device cannot decode) returns false and the caller keeps the still
-     * cover plus the normal timer, so one bad file never stalls the rotation.
-     */
-    /**
-     * Letterboxes the footage when the user keeps the original aspect ratio: a 4:3 GB game
-     * stretched across this 3:2 panel reads as squashed (user report 2026-11-15). The matrix acts
-     * on the drawn buffer, so no relayout (and no extra surface) is involved.
-     */
-    private fun applyVideoScale(view: android.view.TextureView) {
-        val player = mediaPlayer ?: return
-        val video = player.videoSize
-        val width = view.width
-        val height = view.height
-        if (video.width <= 0 || video.height <= 0 || width <= 0 || height <= 0) return
-        val fit = MediaScreensaverSettingsStore.load(this).fitVideo
-        // 1.7.2b (ID-056): identical inputs produce an identical matrix, so a repeat call is a
-        // no-op. Rotation used to queue several recomputes; without this the last one could win
-        // with the pre-rotation view size and squash the footage.
-        if (width == videoScaleWidth && height == videoScaleHeight &&
-            video.width == videoScaleSourceWidth && video.height == videoScaleSourceHeight &&
-            fit == videoScaleFit
-        ) {
-            return
-        }
-        videoScaleWidth = width
-        videoScaleHeight = height
-        videoScaleSourceWidth = video.width
-        videoScaleSourceHeight = video.height
-        videoScaleFit = fit
-        if (!fit) {
-            view.setTransform(null)
-            Diag.i(TAG, "media| scale " + width + "x" + height + " video " + video.width + "x" +
-                video.height + " fit=false identity")
-            return
-        }
-        val scale = minOf(width.toFloat() / video.width, height.toFloat() / video.height)
-        val matrix = android.graphics.Matrix()
-        matrix.setScale(
-            scale * video.width / width,
-            scale * video.height / height,
-            width / 2f,
-            height / 2f,
-        )
-        view.setTransform(matrix)
-        Diag.i(TAG, "media| scale " + width + "x" + height + " video " + video.width + "x" +
-            video.height + " fit=true")
-    }
-
-    private fun playMediaVideo(file: java.io.File, settings: MediaScreensaverSettings): Boolean {
-        val view = mediaVideoView ?: return false
-        if (!file.isFile) return false
-        // A release deferred by an interrupted screen-off must not kill the player we reuse here.
-        mainHandler.removeCallbacks(releaseMediaVideoLater)
-        deferMediaVideoRelease = false
-        val player = mediaPlayer ?: run {
-            val created = androidx.media3.exoplayer.ExoPlayer.Builder(this).build()
-            mediaPlayer = created
-            created.repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF
-            created.addListener(object : androidx.media3.common.Player.Listener {
-                override fun onRenderedFirstFrame() {
-                    mainHandler.removeCallbacks(mediaVideoFirstFrameWatchdog)
-                    Diag.i(TAG, "media| first_frame " + view.width + "x" + view.height +
-                        " alpha=" + view.alpha + " avail=" + view.isAvailable +
-                        " container=" + mediaContainer?.visibility + "/" + mediaContainer?.alpha)
-                    if (mediaPlayer !== created) return
-                    // A frame reported by a player whose surface is already gone is not on screen:
-                    // fading the poster out for it turned the whole panel black while the audio
-                    // kept playing (user report 2026-11-15). Keep the poster and move on.
-                    if (!view.isAvailable || view.visibility != View.VISIBLE) {
-                        Diag.w(TAG, "media| first_frame stale avail=" + view.isAvailable +
-                            " vis=" + view.visibility + " skip")
-                        pendingClipPresentation = null
-                        mediaVideoPlaying = false
-                        view.alpha = 0f
-                        mediaPlayer?.pause()
-                        scheduleAdvance(0L)
-                        return
-                    }
-                    mediaVideoPlaying = true
-                    view.animate().cancel()
-                    applyVideoScale(view)
-                    if (pendingClipPresentation != null) {
-                        // First clip after a wake: the footage sits in a layer that is still at
-                        // alpha 0 behind the lock screen. Reveal it with the picture already on
-                        // screen, so nothing appears between the wallpaper and the video.
-                        // Later clips reuse this one TextureView: a frozen video frame has nothing
-                        // to cross fade against, so that cut is kept (the 1.4.3 look), while a clip
-                        // that follows a still fades in over the poster instead of jumping in.
-                        if (!mediaPresentationStarted || view.alpha >= 1f) {
-                            view.alpha = 1f
-                        } else {
-                            view.animate().alpha(1f).setDuration(MEDIA_VIDEO_FADE_MS).start()
-                        }
-                        mediaCoverViews?.forEach { cover ->
-                            cover.animate().cancel()
-                            cover.animate().alpha(0f).setDuration(MEDIA_VIDEO_FADE_MS).start()
-                        }
-                        presentPendingClip()
-                        return
-                    }
-                    view.animate().alpha(1f).setDuration(MEDIA_VIDEO_FADE_MS).start()
-                    // The posters step aside so the footage is dimmed and blurred like a cover.
-                    mediaCoverViews?.forEach { cover ->
-                        cover.animate().cancel()
-                        cover.animate().alpha(0f).setDuration(MEDIA_VIDEO_FADE_MS).start()
-                    }
-                }
-
-                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                    if (mediaPlayer !== created) return
-                    // 1.7.2b (ID-056): a clip whose size arrives after the first frame (or a new
-                    // clip reusing this player) needs the matrix recomputed, not left at the old one.
-                    Diag.i(TAG, "media| video size " + videoSize.width + "x" + videoSize.height)
-                    mainHandler.post { applyVideoScale(view) }
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (mediaPlayer !== created) return
-                    if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                        mediaVideoPlaying = false
-                        Diag.i(TAG, "media| video end")
-                        // The clip is the unit now: the next one starts the moment this ends.
-                        scheduleAdvance(0L)
-                    }
-                }
-
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    Diag.e(TAG, "media| video error " + error.errorCodeName + " " + error.message)
-                    if (mediaPlayer !== created) return
-                    mediaVideoPlaying = false
-                    view.animate().cancel()
-                    view.alpha = 0f
-                    // Keep the still cover and let the normal timer move on.
-                    scheduleAdvance(
-                        MediaScreensaverSettingsStore.load(this@UnlockAccessibilityService).coverSeconds * 1000L,
-                    )
-                }
-            })
-            created
-        }
-        val volumePercent = settings.volumePercent.coerceIn(0, 100)
-        mediaVolumeAnimator?.cancel()
-        mediaVolumeAnimator = null
-        // 1.7.1 (010): 视频音量 outside the quiet window, 0 inside it — the picture keeps rolling.
-        val volume = mediaVolumeRatio(settings)
-        player.volume = volume
-        scheduleQuietHoursRecheck()
-        // Bind on every clip, not just when the player is built: the SurfaceTexture is recreated by
-        // the wake, and a player still holding the dead one plays audio into a black panel.
-        if (view.isAvailable) {
-            player.setVideoTextureView(view)
-            mediaVideoSurfaceDirty = false
-        }
-        mediaVideoPlaying = true
-        try {
-            player.setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(file)))
-            player.prepare()
-            player.play()
-        } catch (error: Throwable) {
-            Diag.w(TAG, "media| video open failed " + file.name, error)
-            mediaVideoPlaying = false
-            return false
-        }
-        mainHandler.removeCallbacks(mediaVideoFirstFrameWatchdog)
-        mainHandler.postDelayed(mediaVideoFirstFrameWatchdog, MEDIA_VIDEO_FIRST_FRAME_TIMEOUT_MS)
-        Diag.i(TAG, "media| video " + file.name + " vol=" + volumePercent + "%" +
-            " quiet=" + flashNum(volume))
-        return true
-    }
-
-    /**
-     * Ramps the clip's audio to silence instead of cutting it. Runs on the screen-off path, so the
-     * fade is already in flight while the panel is still going dark; the codec is released a moment
-     * later, well after the volume has reached zero.
-     */
-    private fun fadeOutMediaAudio(durationMs: Long = MEDIA_VIDEO_FADE_OUT_MS) {
-        val player = mediaPlayer ?: return
-        val from = player.volume
-        if (from <= 0.01f) return
-        // stopMediaScreensaver() tears the video down twice (container + player); only one fade.
-        if (mediaVolumeAnimator?.isRunning == true) return
-        mediaVolumeAnimator?.cancel()
-        val animator = ValueAnimator.ofFloat(from, 0f)
-        animator.duration = durationMs.coerceAtLeast(1L)
-        // The default AccelerateDecelerate spends the first third of the ramp almost flat, which
-        // is exactly what "the volume only starts dropping after a while" sounds like. Decelerate
-        // drops hard on the first frame and eases into silence.
-        animator.interpolator = DecelerateInterpolator(1.8f)
-        animator.addUpdateListener { value ->
-            player.volume = (value.animatedValue as Float).coerceIn(0f, 1f)
-        }
-        mediaVolumeAnimator = animator
-        animator.start()
-        Diag.i(TAG, "media| video audio_fade " + durationMs + "ms from=" + from)
-        mainHandler.postDelayed({
-            Diag.i(TAG, "media| video audio_probe100 vol=" +
-                flashNum(mediaPlayer?.volume ?: -1f))
-        }, 100L)
-    }
-
-    /**
-     * 1.7.1 (010): the clip's playback volume. [MediaScreensaverSettings.volumePercent] applies
-     * outside the quiet window; inside it the footage is muted while the picture keeps rolling.
-     * A wired / USB / Bluetooth headset exempts the window (checklist 1.7.1 Q5-B) — the panel is
-     * then not the only listener, so the user's own percentage still applies.
-     */
-    private fun mediaVolumeRatio(settings: MediaScreensaverSettings): Float {
-        val percent = settings.volumePercent.coerceIn(0, 100) / 100f
-        if (!settings.quietHoursEnabled) return percent
-        if (settings.headphonesSkipQuiet && hasHeadphonesConnected()) return percent
-        return if (settings.isQuietAt(minutesOfDayNow())) 0f else percent
-    }
-
-    private fun minutesOfDayNow(): Int {
-        val calendar = java.util.Calendar.getInstance()
-        return calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 +
-            calendar.get(java.util.Calendar.MINUTE)
-    }
-
-    /** Outputs that play into someone's ears rather than into the room. */
-    private fun hasHeadphonesConnected(): Boolean {
-        val audio = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager ?: return false
-        return try {
-            audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { device ->
-                device.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    device.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    device.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    device.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-            }
-        } catch (error: Throwable) {
-            Diag.w(TAG, "media| audio_devices unavailable", error)
-            false
-        }
-    }
-
-    /**
-     * 1.7.1 (010): clips rotate every few seconds, so the next clip would pick up the window on its
-     * own. This wakes up exactly at the boundary for the clip that is already playing.
-     */
-    private fun scheduleQuietHoursRecheck() {
-        mainHandler.removeCallbacks(quietHoursRecheck)
-        val settings = MediaScreensaverSettingsStore.load(this)
-        if (!settings.quietHoursEnabled) return
-        val minutes = minutesOfDayNow()
-        val boundary = if (settings.isQuietAt(minutes)) {
-            settings.quietEndMinutes
-        } else {
-            settings.quietStartMinutes
-        }
-        var delta = boundary - minutes
-        if (delta <= 0) delta += 24 * 60
-        mainHandler.postDelayed(quietHoursRecheck, delta * 60_000L + 500L)
-    }
-
-    private val quietHoursRecheck = Runnable {
-        if (!mediaVideoPlaying) return@Runnable
-        val settings = MediaScreensaverSettingsStore.load(this)
-        val volume = mediaVolumeRatio(settings)
-        mediaVolumeAnimator?.cancel()
-        mediaVolumeAnimator = null
-        mediaPlayer?.volume = volume
-        Diag.i(TAG, "media| video quiet_recheck vol=" + flashNum(volume))
-        scheduleQuietHoursRecheck()
-    }
-
-    /**
-     * Holds the last rendered frame while the next clip decodes. Releasing the player here would
-     * show the black background for the whole decode, right between two clips.
-     */
-    private fun pauseMediaVideo() {
-        mediaVideoPlaying = false
-        mediaPlayer?.pause()
-    }
-
-    /** Fades the frozen video frame out under the incoming cover, then releases the player. */
-    private fun fadeOutMediaVideo(fadeMs: Long) {
-        val view = mediaVideoView ?: return
-        if (mediaPlayer == null) return
-        view.animate().cancel()
-        view.animate()
-            .alpha(0f)
-            .setDuration(fadeMs.coerceAtLeast(1L))
-            .withEndAction { stopMediaVideo() }
-            .start()
-    }
-
-    private fun stopMediaVideo() {
-        mediaVideoPlaying = false
-        mainHandler.removeCallbacks(mediaVideoFirstFrameWatchdog)
-        val view = mediaVideoView
-        if (deferMediaVideoRelease && mediaPlayer != null) {
-            // The panel just went dark. Fade the audio out over the release delay instead of
-            // cutting it, and leave the codec alone: stopping and releasing it here was the hitch
-            // the user heard on half of the sleep runs (1.4.2), and the panel is already black by
-            // the time the teardown runs (1.4.3).
-            fadeOutMediaAudio()
-            view?.animate()?.cancel()
-            view?.alpha = 0f
-            Diag.i(TAG, "media| video defer_release " + MEDIA_VIDEO_SCREEN_OFF_RELEASE_MS + "ms")
-            mainHandler.removeCallbacks(releaseMediaVideoLater)
-            mainHandler.postDelayed(releaseMediaVideoLater, MEDIA_VIDEO_SCREEN_OFF_RELEASE_MS)
-            return
-        }
-        mediaVolumeAnimator?.cancel()
-        mediaVolumeAnimator = null
-        val player = mediaPlayer
-        mediaPlayer = null
-        if (player != null) {
-            try {
-                player.stop()
-                player.clearVideoTextureView(view)
-                player.release()
-            } catch (error: Throwable) {
-                Diag.w(TAG, "media| video release failed", error)
-            }
-        }
-        view?.animate()?.cancel()
-        view?.alpha = 0f
-    }
-
-    private fun stopMediaScreensaver(
-        restoreContent: Boolean,
-        restoreIcon: Boolean = true,
-    ) {
-        mainHandler.removeCallbacks(startMediaScreensaver)
-        mainHandler.removeCallbacks(mediaStartWatchdog)
-        mainHandler.removeCallbacks(mediaRotationWatchdog)
-        cancelAdvance()
-        mainHandler.removeCallbacks(mediaSleepTick)
-        mainHandler.removeCallbacks(dimMediaScreensaver)
-        mainHandler.removeCallbacks(autoOffMediaScreensaver)
-        mainHandler.removeCallbacks(resumeMediaRotation)
-        mainHandler.removeCallbacks(mediaDotsStep)
-        mediaActive = false
-        mediaPresentationStarted = false
-        presentedClip = null
-        startTripleClipId = null
-        pendingLaunchClip = null
-        mainHandler.removeCallbacks(launchConfirmRun)
-        mainHandler.removeCallbacks(launchSettleEnd)
-        launchSettleUntil = 0L
-        hideLockNotice()
-        progressView?.cancelPulse()
-        progressView?.setLaunchMode(false, UiPalette.GAME_LAUNCH_ACCENT)
-        updateStartHint(false)
-        mediaAutoOffScheduled = false
-        mediaDotsShown = false
-        mediaDotsCount = 0
-        mediaDimAnimator?.cancel()
-        mediaDimAnimator = null
-        mediaDecodeGeneration++
-        pendingClipPresentation = null
-        mainHandler.removeCallbacks(releaseMediaVideoLater)
-        mainHandler.removeCallbacks(hideWallpaperUnderMedia)
-        mainHandler.removeCallbacks(quietHoursRecheck)
-        stopMediaVideo()
-        val scrim = lockScrimView
-        if (scrim != null) {
-            scrim.animate().cancel()
-            // While the sleep fade is in flight the film has to stay: dropping it here would
-            // show the last cover for a frame right before the panel goes dark.
-            scrim.alpha = if (mediaFadeToOffPending) 1f else 0f
-        }
-        mediaDimmed = false
-        if (!wakeBrightnessHeld && !mediaFadeToOffPending) {
-            setWakeWindowsBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
-        }
-        mediaContainer?.apply {
-            animate().cancel()
-            // 1.5b: INVISIBLE, not GONE - see ensureMediaViews().
-            visibility = View.INVISIBLE
-            alpha = 0f
-        }
-        mediaBackdropViews?.forEach { view ->
-            view.animate().cancel()
-            view.setImageDrawable(null)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                view.setRenderEffect(null)
-            }
-            view.alpha = 0f
-        }
-        activeBackdropIndex = 0
-        backdropBlurInstalled = false
-        mediaCoverViews?.forEach { view ->
-            view.animate().cancel()
-            view.setImageDrawable(null)
-            view.alpha = 0f
-        }
-        activeCoverIndex = 0
-        stopMediaVideo()
-        mediaInfoViews?.forEach { view ->
-            view.animate().cancel()
-            view.text = null
-            view.alpha = 0f
-        }
-        activeInfoIndex = 0
-        mediaLogoViews?.forEach { view ->
-            view.animate().cancel()
-            view.setArtwork(null)
-            view.alpha = 0f
-        }
-        activeLogoIndex = 0
-        box3dArt?.reset()
-        physicalArt?.reset()
-        mediaScanlineView?.visibility = View.GONE
-        if (restoreIcon) lockHomeIconView?.alpha = 1f
-        setMediaDetailScrim(false)
-        if (restoreContent && lockCycleState.isLocked && isScreenInteractive()) {
-            lockContentView?.alpha = 1f
-            setBackgroundLayerAlpha(1f)
-            // The centre was faded out for the carousel; restore it for the static lock screen.
-            lockHintView?.alpha = 1f
-            lockSwipeHintView?.alpha = 1f
-            progressView?.alpha = 1f
-            lockStatusBarView?.alpha = 1f
-        }
-    }
+    private fun stopMediaScreensaver(restoreContent: Boolean, restoreIcon: Boolean = true) =
+        mediaScreensaver.stopMediaScreensaver(restoreContent, restoreIcon)
 
     private fun stageAlpha(
         elapsedMs: Float,
@@ -6197,7 +4463,7 @@ class UnlockAccessibilityService : AccessibilityService() {
             ),
         )
 
-        val batteryIcon = BatteryIconView(textColor)
+        val batteryIcon = BatteryIconView(this, textColor)
         statusBatteryIconView = batteryIcon
         batteryGroup.addView(
             batteryIcon,
@@ -6669,41 +4935,6 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isPowerControlKey(keyCode: Int): Boolean =
-        keyCode == KeyEvent.KEYCODE_POWER ||
-            keyCode == KeyEvent.KEYCODE_SLEEP ||
-            keyCode == KeyEvent.KEYCODE_WAKEUP
-
-    private fun canonicalUnlockButton(keyCode: Int): Int = when (keyCode) {
-        KeyEvent.KEYCODE_BUTTON_A,
-        KeyEvent.KEYCODE_BUTTON_B,
-        KeyEvent.KEYCODE_BUTTON_X,
-        KeyEvent.KEYCODE_BUTTON_Y,
-        KeyEvent.KEYCODE_DPAD_UP,
-        KeyEvent.KEYCODE_DPAD_DOWN,
-        KeyEvent.KEYCODE_DPAD_LEFT,
-        KeyEvent.KEYCODE_DPAD_RIGHT,
-        KeyEvent.KEYCODE_BUTTON_R1,
-        KeyEvent.KEYCODE_BUTTON_R2,
-        KeyEvent.KEYCODE_BUTTON_L1,
-        KeyEvent.KEYCODE_BUTTON_L2,
-        KeyEvent.KEYCODE_BUTTON_SELECT,
-        KeyEvent.KEYCODE_BUTTON_START,
-        -> keyCode
-
-        KeyEvent.KEYCODE_SYSTEM_NAVIGATION_UP -> KeyEvent.KEYCODE_DPAD_UP
-        KeyEvent.KEYCODE_SYSTEM_NAVIGATION_DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
-        KeyEvent.KEYCODE_SYSTEM_NAVIGATION_LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
-        KeyEvent.KEYCODE_SYSTEM_NAVIGATION_RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
-        else -> KeyEvent.KEYCODE_UNKNOWN
-    }
-
-    private fun isDpadKey(keyCode: Int): Boolean =
-        keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-            keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-            keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-
     private fun lockText(
         value: String,
         baseSizeSp: Int,
@@ -6736,19 +4967,6 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun withOpacity(color: Int, opacityPercent: Int): Int {
-        val alpha = (Color.alpha(color) * opacityPercent / 100f).roundToInt()
-        return Color.argb(
-            alpha.coerceIn(0, 255),
-            Color.red(color),
-            Color.green(color),
-            Color.blue(color),
-        )
-    }
-
-    private fun withAlpha(color: Int, alpha: Int): Int =
-        withOpacity(color, (alpha * 100f / 255f).roundToInt())
-
     private fun scaledDp(baseDp: Int, scalePercent: Int): Int =
         (baseDp * scalePercent / 100f * resources.displayMetrics.density).roundToInt()
 
@@ -6761,7 +4979,7 @@ class UnlockAccessibilityService : AccessibilityService() {
             topMargin = marginPx
         }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+    internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private inner class LockOverlayView : FrameLayout(this@UnlockAccessibilityService) {
         // 1.8.8 (066): the gesture reports its fraction so the dots can step with the finger.
@@ -6885,209 +5103,6 @@ class UnlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private inner class BatteryIconView(private val iconColor: Int) :
-        View(this@UnlockAccessibilityService) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val bounds = RectF()
-        private val boltPath = Path()
-        private var batteryLevel = 0
-        private var isCharging = false
-        private var isFull = false
-        private var chargingAnimationEnabled = true
-        private var chargePulse = 1f
-        private var chargingAnimator: ValueAnimator? = null
-
-        init {
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-
-        fun setBatteryLevel(level: Int) {
-            batteryLevel = level.coerceIn(0, 100)
-            invalidate()
-        }
-
-        fun setCharging(charging: Boolean) {
-            if (isCharging != charging) {
-                isCharging = charging
-                invalidate()
-            }
-            updateChargingAnimation()
-        }
-
-        fun setFull(full: Boolean) {
-            if (isFull != full) {
-                isFull = full
-                invalidate()
-            }
-        }
-
-        fun setChargingAnimationEnabled(enabled: Boolean) {
-            if (chargingAnimationEnabled == enabled) return
-            chargingAnimationEnabled = enabled
-            updateChargingAnimation()
-        }
-
-        private fun updateChargingAnimation() {
-            if (isCharging && chargingAnimationEnabled && isAttachedToWindow) {
-                startChargingAnimation()
-            } else {
-                stopChargingAnimation()
-            }
-        }
-
-        private fun startChargingAnimation() {
-            if (chargingAnimator?.isRunning == true) return
-            chargingAnimator = ValueAnimator.ofFloat(0.4f, 1f).apply {
-                duration = CHARGING_PULSE_DURATION_MS
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                addUpdateListener { animation ->
-                    chargePulse = animation.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-        }
-
-        private fun stopChargingAnimation() {
-            chargingAnimator?.cancel()
-            chargingAnimator = null
-            chargePulse = 1f
-        }
-
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            updateChargingAnimation()
-        }
-
-        override fun onDetachedFromWindow() {
-            stopChargingAnimation()
-            super.onDetachedFromWindow()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val viewWidth = width.toFloat()
-            val viewHeight = height.toFloat()
-            if (viewWidth <= 0f || viewHeight <= 0f) return
-
-            val strokeWidth = viewHeight * 0.1f
-            val terminalWidth = viewHeight * 0.13f
-            val terminalGap = viewHeight * 0.06f
-            val bodyRight = viewWidth - terminalWidth - terminalGap
-
-            paint.color = iconColor
-            paint.strokeWidth = strokeWidth
-            paint.style = Paint.Style.STROKE
-            bounds.set(
-                strokeWidth / 2f,
-                strokeWidth / 2f,
-                bodyRight - strokeWidth / 2f,
-                viewHeight - strokeWidth / 2f,
-            )
-            val bodyRadius = viewHeight * 0.14f
-            canvas.drawRoundRect(bounds, bodyRadius, bodyRadius, paint)
-
-            paint.style = Paint.Style.FILL
-            bounds.set(
-                bodyRight + terminalGap,
-                viewHeight * 0.31f,
-                viewWidth,
-                viewHeight * 0.69f,
-            )
-            val terminalRadius = viewHeight * 0.06f
-            canvas.drawRoundRect(bounds, terminalRadius, terminalRadius, paint)
-
-            val fillInset = strokeWidth * 2.35f
-            val fillLeft = fillInset
-            val fillRightLimit = bodyRight - fillInset
-            val fillRight = fillLeft +
-                (fillRightLimit - fillLeft) * (batteryLevel / 100f)
-            if (fillRight > fillLeft) {
-                paint.color = when {
-                    isFull -> FULL_FILL_COLOR
-                    isCharging -> CHARGING_FILL_COLOR
-                    else -> iconColor
-                }
-                bounds.set(
-                    fillLeft,
-                    fillInset,
-                    fillRight,
-                    viewHeight - fillInset,
-                )
-                val fillRadius = viewHeight * 0.06f
-                canvas.drawRoundRect(bounds, fillRadius, fillRadius, paint)
-            }
-
-            if (isCharging) {
-                paint.color = withAlpha(iconColor, (chargePulse * 255).roundToInt())
-                paint.style = Paint.Style.FILL
-                drawChargingBolt(canvas, bodyRight, fillInset, viewHeight)
-            }
-        }
-
-        private fun drawChargingBolt(
-            canvas: Canvas,
-            bodyRight: Float,
-            fillInset: Float,
-            viewHeight: Float,
-        ) {
-            val innerLeft = fillInset
-            val innerRight = bodyRight - fillInset
-            val innerTop = fillInset
-            val innerBottom = viewHeight - fillInset
-            val innerWidth = innerRight - innerLeft
-            val innerHeight = innerBottom - innerTop
-            if (innerWidth <= 0f || innerHeight <= 0f) return
-
-            // 1.7.1 (012): the bolt now runs along the battery instead of standing in it — a
-            // vertical bolt inside a 30x16 dp body barely read at this size (user report).
-            val boltWidth = innerWidth * 0.66f
-            val boltHeight = min(boltWidth * 0.62f, innerHeight * 0.80f)
-            val x = (innerLeft + innerRight) / 2f - boltWidth / 2f
-            val y = (innerTop + innerBottom) / 2f - boltHeight / 2f
-            val w = boltWidth
-            val h = boltHeight
-
-            boltPath.reset()
-            boltPath.moveTo(x, y + 0.58f * h)
-            boltPath.lineTo(x + 0.54f * w, y + 0.14f * h)
-            boltPath.lineTo(x + 0.54f * w, y + 0.44f * h)
-            boltPath.lineTo(x + w, y + 0.32f * h)
-            boltPath.lineTo(x + 0.43f * w, y + 0.86f * h)
-            boltPath.lineTo(x + 0.43f * w, y + 0.55f * h)
-            boltPath.lineTo(x, y + 0.70f * h)
-            boltPath.close()
-            paint.style = Paint.Style.FILL_AND_STROKE
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeWidth = (viewHeight * 0.06f).coerceAtLeast(1f)
-            canvas.drawPath(boltPath, paint)
-        }
-    }
-
-    private inner class ScanlineOverlayView(context: Context) : View(context) {
-        private val linePaint = Paint().apply {
-            color = 0x22FFFFFF
-            strokeWidth = 1f
-        }
-
-        init {
-            isFocusable = false
-            isClickable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val step = dp(3).coerceAtLeast(2)
-            var y = 0f
-            while (y < height) {
-                canvas.drawLine(0f, y, width.toFloat(), y, linePaint)
-                y += step
-            }
-        }
-    }
-
     private data class RevealTiming(
         val iconHoldMs: Long,
         val hintMs: Long,
@@ -7098,7 +5113,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     )
 
     companion object {
-        private const val TAG = "TripleUnlock"
+        internal const val TAG = "TripleUnlock"
         private const val MAX_PRESS_GAP_MS = 1_000L
         private const val TRIPLE_PRESS_REQUIRED = 3
         private const val REVEAL_CONTENT_FADE_MS = 600L
@@ -7120,17 +5135,17 @@ class UnlockAccessibilityService : AccessibilityService() {
         private const val THIRD_DOT_DISPLAY_MS = 150L
         // ID-007 R2: 失败提示约 2 秒后淡出；启动成功后的短吞键窗。
         private const val LOCK_NOTICE_COUNT = 3
-        private const val LOCK_NOTICE_HOLD_MS = 2_000L
-        private const val LOCK_NOTICE_FADE_IN_MS = 100L
-        private const val LOCK_NOTICE_FADE_OUT_MS = 220L
-        private const val START_HINT_FADE_IN_MS = 500L
-        private const val START_HINT_FADE_OUT_MS = 500L
-        private const val START_HINT_VISIBLE_MS = 2_200L
-        private const val START_HINT_HIDDEN_MS = 1_500L
-        private const val START_HINT_RETRY_MS = 40L
-        private const val LAUNCH_SETTLE_MS = 400L
+        internal const val LOCK_NOTICE_HOLD_MS = 2_000L
+        internal const val LOCK_NOTICE_FADE_IN_MS = 100L
+        internal const val LOCK_NOTICE_FADE_OUT_MS = 220L
+        internal const val START_HINT_FADE_IN_MS = 500L
+        internal const val START_HINT_FADE_OUT_MS = 500L
+        internal const val START_HINT_VISIBLE_MS = 2_200L
+        internal const val START_HINT_HIDDEN_MS = 1_500L
+        internal const val START_HINT_RETRY_MS = 40L
+        internal const val LAUNCH_SETTLE_MS = 400L
         // R2 §8.4 过渡垫：保持锁屏原画面直到 RetroArch 真实首帧出来，再开始 150ms 淡出。
-        private const val LAUNCH_UNLOCK_DELAY_MS = 1_100L
+        internal const val LAUNCH_UNLOCK_DELAY_MS = 1_100L
         private const val UNLOCK_FADE_OUT_MS = 150L
         // WO-07 4.2：总淡出时长仍是 UNLOCK_FADE_OUT_MS，拆成「可中止段」（100ms，曲线
         // fraction 0→0.5，窗口 alpha 1.0→UNLOCK_FADE_FLOOR 即提交解锁）与「收尾段」（50ms，
@@ -7161,34 +5176,34 @@ class UnlockAccessibilityService : AccessibilityService() {
         private const val WAKE_RAMP_READY_FRAMES = 2
         private const val STANDARD_REVEAL_FADE_MS = 220L
         private const val STANDARD_REVEAL_START_DELAY_MS = 0L
-        private const val UNLOCK_MEDIA_FADE_MS = 320L
+        internal const val UNLOCK_MEDIA_FADE_MS = 320L
         /** Black film opacity at the dim stage; view alpha, not a window brightness override. */
         // 0.94 read as "almost black" on the device; the point of the dim is only to make the
         // panel obviously idle, not to hide the artwork.
         private const val MEDIA_DIM_SCRIM_ALPHA = 0.74f
-        private const val MEDIA_DOTS_FADE_MS = 200L
+        internal const val MEDIA_DOTS_FADE_MS = 200L
 
 // 1.4.0: a video owns the rotation while it plays; the watchdog only re-arms a lost still timer.
-private const val MEDIA_ROTATION_WATCHDOG_MS = 2_000L
+internal const val MEDIA_ROTATION_WATCHDOG_MS = 2_000L
 
 // Snapshot of the media composition in logcat; often enough to catch a black panel, rare enough
 // to stay readable.
 private const val MEDIA_STATE_LOG_INTERVAL_MS = 10_000L
 
 // Video cross fades in over its own cover poster frame once the first frame is ready.
-private const val MEDIA_VIDEO_FADE_MS = 220L
+internal const val MEDIA_VIDEO_FADE_MS = 220L
 
 // A clip that has not produced a frame by now is decoding into a dead surface (or a codec the
 // device cannot handle). Drop back to the still cover instead of leaving the panel black.
-private const val MEDIA_VIDEO_FIRST_FRAME_TIMEOUT_MS = 2_500L
+internal const val MEDIA_VIDEO_FIRST_FRAME_TIMEOUT_MS = 2_500L
 
 // How long the teardown of a clip interrupted by a screen-off waits for the panel to go dark.
-private const val MEDIA_VIDEO_SCREEN_OFF_RELEASE_MS = 600L
+internal const val MEDIA_VIDEO_SCREEN_OFF_RELEASE_MS = 600L
 
 // Per-frame trace of the lock layers (trace| lines). Off in normal builds; flip it to true to hunt
 // a flash frame by frame. screenrecord runs at ~36 fps and misses 33 ms gaps, this does not.
 private const val FRAME_TRACE_ENABLED = false
-private const val MEDIA_VIDEO_FADE_OUT_MS = 340L
+internal const val MEDIA_VIDEO_FADE_OUT_MS = 340L
 
 // Automatic flash verdict (1.5b). ON in delivered builds, unlike the trace above: every wake scores
 // itself and the last 30 verdicts persist in shared_prefs/flash_diag.xml, so the user's hand test
@@ -7207,17 +5222,17 @@ private const val FLASH_TRACE_KEEP = 5
 private const val FLASH_TRACE_SEPARATOR = "||"
         private const val MEDIA_DOTS_STEP_MS = 280L
         // 1.5.10 曾压到 0.18「让背景不要抢主体」；2026-12-26（ID-134）用户反馈过黑、要求提亮一版。
-        private const val MEDIA_BACKDROP_ALPHA = 0.32f
+        internal const val MEDIA_BACKDROP_ALPHA = 0.32f
         // ID-121：3D 盒基准框系数（相对卡带/封面的 propsWidth × propsHeight）。
         private const val BOX3D_BASE_SCALE = 1.35f
         // 1.5.10: the first backdrop used to appear at full alpha in one frame, a visible cut.
-        private const val MEDIA_BACKDROP_FADE_MS = 220L
-        private const val MEDIA_KEY_IDLE_MS = 3_000L
+        internal const val MEDIA_BACKDROP_FADE_MS = 220L
+        internal const val MEDIA_KEY_IDLE_MS = 3_000L
         private const val MEDIA_DIM_FRACTION = 0.5f
         private const val MEDIA_DIM_FADE_MS = 900L
-    private const val MEDIA_SLEEP_TICK_MS = 250L
+    internal const val MEDIA_SLEEP_TICK_MS = 250L
     /** Waking a dimmed panel on a key press: quick enough that the dots seem to bring it back. */
-    private const val MEDIA_BRIGHTEN_MS = 220L
+    internal const val MEDIA_BRIGHTEN_MS = 220L
         private const val MEDIA_FADE_TO_OFF_MS = 1_200L
         private const val WAKE_SCRIM_FADE_MS = 450L
         // Time the panel stays black after ACTION_SCREEN_ON before the reveal starts.
@@ -7255,17 +5270,14 @@ private const val FLASH_TRACE_SEPARATOR = "||"
         // one update per frame anyway.
         private const val BRIGHTNESS_RAMP_STEPS = 128f
 
-        private const val CHARGING_FILL_COLOR = 0xFFFF9F1C.toInt()
-        private const val FULL_FILL_COLOR = 0xFF34C759.toInt()
         private const val DUPLICATE_DPAD_SIGNAL_MS = 120L
         private const val SWIPE_UNLOCK_DISTANCE_DP = 120
         // 1.8.9 (083): the favourite heart on the game-info line.
-        private const val FAVORITE_HEART_COLOR = 0xFFFF4D5F.toInt()
+        internal const val FAVORITE_HEART_COLOR = 0xFFFF4D5F.toInt()
         private const val FAVORITE_TOGGLE_FADE_MS = 120
 
     /** 1.8.8 (065): sentinel key code, so icon taps never merge with a real key's count. */
     private const val ICON_PRESS_KEY = -1000
-        private const val CHARGING_PULSE_DURATION_MS = 620L
         @Volatile
         private var connectedInstance = WeakReference<UnlockAccessibilityService>(null)
 

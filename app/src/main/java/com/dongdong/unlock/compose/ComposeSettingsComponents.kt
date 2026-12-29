@@ -289,18 +289,11 @@ internal fun SwitchRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = title,
-                        fontSize = st(14f),
-                        color = if (enabled) colors.text else colors.offText,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (helpTitle != null && helpBody != null) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        HelpMark(title = helpTitle, body = helpBody)
-                    }
-                }
+                Text(
+                    text = title,
+                    fontSize = st(14f),
+                    color = if (enabled) colors.text else colors.offText,
+                )
                 if (!summaryBelow && !summary.isNullOrBlank()) {
                     Text(
                         text = summary,
@@ -317,6 +310,13 @@ internal fun SwitchRow(
             }
             // 1.9.8（工单④「? 紧贴开关、各行位置不一」）：问号原本正好顶在 Switch 左沿上，看着像
             // 开关的一部分；固定留 10dp，所有开关行的问号因此落在同一条竖线上。
+            // ID-196（实验性行问号浮在开关上方）：问号原来嵌在标题行里，摘要占两行时它跟标题
+            // 居中、开关却跟整行居中，两者错开半行。挪到行级 Row 里与 Switch 同高居中，和
+            // SliderRow 的问号 / 数值胶囊同一口径。
+            if (helpTitle != null && helpBody != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                HelpMark(title = helpTitle, body = helpBody)
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Switch(
                 checked = checked,

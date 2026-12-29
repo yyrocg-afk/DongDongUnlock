@@ -44,15 +44,15 @@ This is not a password lock. It doesn't encrypt data and can't replace a PIN or 
 
 ## Install
 
-Download the latest `DongDongUnlock-<version>.apk` from [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) — currently 2.0.2. Allow "install unknown apps" when your browser or file manager asks.
+Download the latest `DongDongUnlock-<version>.apk` from [Releases](https://github.com/yyrocg-afk/DongDongUnlock/releases) — currently 2.0.3. Allow "install unknown apps" when your browser or file manager asks.
 
 Or with adb:
 
 ```sh
-adb install DongDongUnlock-2.0.2.apk
+adb install DongDongUnlock-2.0.3.apk
 ```
 
-Upgrading from 2.0.1 / 2.0.0 / 1.9.9 or another official release can be done in place (same release signing key) and keeps your settings; older test builds or differently signed builds must be uninstalled first. The APK doesn't include any cover or video assets; those come from your own media library.
+Upgrading from 2.0.2 / 2.0.1 / 2.0.0 / 1.9.9 or another official release can be done in place (same release signing key) and keeps your settings; older test builds or differently signed builds must be uninstalled first. The APK doesn't include any cover or video assets; those come from your own media library.
 
 ## First run
 
