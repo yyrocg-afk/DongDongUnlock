@@ -6,13 +6,12 @@
 [![Release](https://img.shields.io/github/v/release/yyrocg-afk/DongDongUnlock)](https://github.com/yyrocg-afk/DongDongUnlock/releases)
 [![Based on TriplePressUnlock](https://img.shields.io/badge/based%20on-TriplePressUnlock-blue)](https://github.com/ikanam/TriplePressUnlock)
 
-给安卓开源掌机用的小工具。
+个人爱好，给安卓开源掌机用的小工具。
 
 一开始只是从 [TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 改出来的三击解锁，后来加的东西越来越多：锁屏轮播封面和视频、改外观配色、四角摆点东西。现在主要用途其实已经不是锁屏了，而是闲下来的时候摸摸自己的掌机，看看以前攒的游戏封面和视频，然后放回抽屉继续吃灰。老玩家基本都没什么时间正经打游戏，折腾这些媒体资源本身就算一点乐趣。
 
 如果你只是想要一个单纯的三击解锁，直接用原版 [TriplePressUnlock](https://github.com/ikanam/TriplePressUnlock) 就行，那边更纯粹。
 
-它不是密码锁，不加密数据，也不能替代系统的 PIN 或图案锁。应用不联网、不读其他应用的界面内容，设置都只存在本机。
 
 ## 锁屏轮播演示
 
@@ -33,15 +32,14 @@
 ## 怎么用
 
 - 屏幕亮起时盖上一层锁屏，显示时间、电量、提示文字和三个解锁圆点。开了媒体轮播就随机放游戏封面或视频，四角可以放游戏名、Logo、3D 盒封面、卡带。
-- 连续按三次同一个手柄按键解锁。A/B/X/Y、十字键、L1/R1/L2/R2、Start/Select 都可以，或者手指在屏幕上滑一段距离。
-- 放着不操作的话，一段时间后自动熄屏，时间可以改。
-- 解锁后回到桌面或正在运行的游戏，按键不再被拦；下次亮屏重新锁上。
-- 锁屏期间音量键照常能用。
+- 连续按三次同一个手柄按键解锁。A/B/X/Y、十字键、L1/R1/L2/R2、Start/Select 都可以，或者手指在屏幕上滑一段距离或点击。
+- 放着不操作的话，一段时间后自动熄屏，时间可以自定义。
+- 解锁后回到桌面或正在运行的游戏。
 
 ## 设备
 
 - Android 8.0（API 26）及以上。
-- 带实体手柄的安卓掌机，或普通触屏设备（用滑动解锁）。
+- 带实体手柄的安卓掌机，或普通触屏设备（用滑动或点击解锁）。
 - 媒体轮播需要本机有 ES-DE 或天马G 的媒体库。
 
 ## 安装
@@ -53,8 +51,7 @@
 ```sh
 adb install DongDongUnlock-2.0.3.apk
 ```
-
-从 2.0.2 / 2.0.1 / 2.0.0 / 1.9.9 或更早的正式版升级可以直接覆盖安装（同一把发布签名），设置会保留；旧测试包或不同签名的包需要先卸载。APK 不包含封面和视频素材，那些来自你自己的媒体库。
+APK 不包含封面和视频素材，那些来自你自己的媒体库。
 
 ## 第一次使用
 
@@ -167,7 +164,7 @@ RELEASE_KEY_PASSWORD
 
 ## 致谢
 
-感谢 Moo_ningning 的支持。
+感谢 Moo_ningning 的测试支持。
 
 感谢 Bilibili UP 主 dobzpoq 的 Kpa 系列开源作品（KpaHome / Kpalock / Kpalog / KpaShots / KpaCapture），为咚咚解锁的防闪与时序加固提供参考与启发。
 
