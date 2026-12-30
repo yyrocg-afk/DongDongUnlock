@@ -164,9 +164,11 @@ RELEASE_KEY_PASSWORD
 
 ## 致谢
 
+感谢ikanam/TriplePressUnlock，这是起点。
+
 感谢 Moo_ningning 的测试支持。
 
-感谢 Bilibili UP 主 dobzpoq 的 Kpa 系列开源作品（KpaHome / Kpalock / Kpalog / KpaShots / KpaCapture），为咚咚解锁的防闪与时序加固提供参考与启发。
+感谢 Bilibili UP 主 dobzpoq 的 Kpalock，为咚咚解锁的防闪与时序加固提供参考与启发。
 
 感谢 coconomo 的硬件支持和投喂。
 
